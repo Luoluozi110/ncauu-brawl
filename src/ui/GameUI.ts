@@ -11,6 +11,7 @@ export class GameUI {
   private calloutTimers: [number, number] = [0, 0];
   private textCache = new WeakMap<HTMLElement, string>();
   private widthCache = new WeakMap<HTMLElement, string>();
+  private cleanupFns: Array<() => void> = [];
 
   private setText(el: HTMLElement, val: string): void {
     if (this.textCache.get(el) !== val) {
@@ -26,7 +27,7 @@ export class GameUI {
     }
   }
 
-  // Cached DOM references for ultra-fast 60fps HUD updates
+  // Cached DOM references for zero-thrash 60fps HUD updates
   private p1HpFill!: HTMLElement;
   private p1HpTrail!: HTMLElement;
   private p1HpText!: HTMLElement;
@@ -71,7 +72,9 @@ export class GameUI {
   private finishQuote!: HTMLElement;
 
   constructor(
-    private readonly root: HTMLElement,
+    private readonly stageRoot: HTMLElement,
+    private readonly controlsRoot: HTMLElement,
+    private readonly portraitGuard: HTMLElement,
     private readonly sim: BattleSimulation,
     private readonly renderer: BattleRenderer,
     private readonly input: InputManager
@@ -81,10 +84,67 @@ export class GameUI {
     this.bindSimulationEvents();
     this.syncFighterStaticHUD();
     this.renderLobbyContents();
+    this.syncModalControlVisibility();
+  }
+
+  public destroy(): void {
+    for (const fn of this.cleanupFns) fn();
+    this.cleanupFns = [];
+  }
+
+  private haptic(ms: number): void {
+    try {
+      navigator.vibrate?.(ms);
+    } catch {
+      // Ignore browsers without vibration support
+    }
+  }
+
+  private async requestLandscapeFullscreen(): Promise<void> {
+    try {
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (!document.fullscreenElement) {
+        if (docEl.requestFullscreen) {
+          await docEl.requestFullscreen();
+        } else if (docEl.webkitRequestFullscreen) {
+          await docEl.webkitRequestFullscreen();
+        }
+      }
+      const ori = screen.orientation as ScreenOrientation & {
+        lock?: (mode: string) => Promise<void>;
+      };
+      if (ori?.lock) {
+        await ori.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // iOS Safari / WeChat do not allow programmatic orientation lock; user rotates physically
+    }
+  }
+
+  private toggleFullscreen(): void {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      this.requestLandscapeFullscreen();
+    }
+  }
+
+  private syncModalControlVisibility(): void {
+    const blocked =
+      this.lobbyModal.classList.contains('open') ||
+      this.finishOverlay.classList.contains('open');
+    this.controlsLayer.classList.toggle('modal-suppressed', blocked);
   }
 
   private mountTemplate(): void {
-    this.root.innerHTML = `
+    const canFullscreen =
+      typeof document.documentElement.requestFullscreen === 'function' ||
+      typeof (document.documentElement as HTMLElement & { webkitRequestFullscreen?: unknown })
+        .webkitRequestFullscreen === 'function';
+
+    this.stageRoot.innerHTML = `
       <!-- Top Neo-Brutalist Battle HUD -->
       <div class="hud-top">
         <div class="fighter-hud p1">
@@ -118,8 +178,9 @@ export class GameUI {
           <div class="top-mini-actions">
             <button class="mini-btn" id="btn-open-lobby">选人/模式</button>
             <button class="mini-btn" id="btn-rematch-top">重开</button>
+            ${canFullscreen ? `<button class="mini-btn" id="btn-fullscreen">全屏</button>` : ''}
             <button class="mini-btn" id="btn-toggle-wheel">轮盘:开</button>
-            <button class="mini-btn" id="btn-toggle-box">碰撞盒(F1)</button>
+            <button class="mini-btn desktop-only-btn" id="btn-toggle-box">碰撞盒(F1)</button>
           </div>
         </div>
 
@@ -172,47 +233,7 @@ export class GameUI {
         </div>
       </div>
 
-      <!-- Left Virtual Joystick + Right Naruto Arc Skill Wheel -->
-      <div class="controls-layer" id="controls-layer">
-        <div class="joystick-zone" id="joystick-zone">
-          <div class="joystick-knob" id="joystick-knob">WASD</div>
-        </div>
-
-        <div class="skill-wheel">
-          <button class="wheel-btn attack-main" data-action="attack">
-            <span class="key-hint">J</span>
-            <span class="btn-title" data-title="attack">普攻</span>
-            <span class="cd-readout" data-cd="attack"></span>
-          </button>
-          <button class="wheel-btn btn-skill1" data-action="skill1">
-            <span class="key-hint">U</span>
-            <span class="btn-title" data-title="skill1">一技能</span>
-            <span class="cd-readout" data-cd="skill1"></span>
-          </button>
-          <button class="wheel-btn btn-skill2" data-action="skill2">
-            <span class="key-hint">I</span>
-            <span class="btn-title" data-title="skill2">二技能</span>
-            <span class="cd-readout" data-cd="skill2"></span>
-          </button>
-          <button class="wheel-btn btn-ult" data-action="ultimate">
-            <span class="key-hint">O</span>
-            <span class="btn-title" data-title="ultimate">奥义</span>
-            <span class="cd-readout" data-cd="ultimate">4豆</span>
-          </button>
-          <button class="wheel-btn btn-sub" data-action="substitute">
-            <span class="key-hint">L</span>
-            <span class="btn-title" data-title="substitute">替身</span>
-            <span class="cd-readout" data-cd="substitute"></span>
-          </button>
-          <button class="wheel-btn btn-scroll" data-action="scroll">
-            <span class="key-hint">K</span>
-            <span class="btn-title" data-title="scroll">秘卷</span>
-            <span class="cd-readout" data-cd="scroll"></span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Character Select & Duel Setup Lobby (Open at launch!) -->
+      <!-- Character Select & Duel Setup Lobby -->
       <div class="overlay-modal open" id="lobby-modal"></div>
 
       <!-- Naruto-Style Full-Screen Ultimate Finish / Match Result Overlay -->
@@ -226,84 +247,168 @@ export class GameUI {
               <div class="finish-quote-line" id="finish-quote"></div>
             </div>
             <div class="finish-actions">
-              <button class="start-duel-btn" id="btn-finish-rematch" style="font-size:20px;padding:10px 26px;">再来一战!</button>
-              <button class="tab-btn" id="btn-finish-lobby" style="font-size:16px;padding:10px 20px;">返回选人</button>
+              <button class="start-duel-btn" id="btn-finish-rematch" style="font-size:22px;padding:11px 28px;">再来一战!</button>
+              <button class="tab-btn" id="btn-finish-lobby" style="font-size:17px;padding:11px 22px;">返回选人</button>
             </div>
           </div>
         </div>
       </div>
     `;
 
-    const q = <T extends HTMLElement>(sel: string) => this.root.querySelector(sel) as T;
-    this.p1HpFill = q('#p1-hp-fill');
-    this.p1HpTrail = q('#p1-hp-trail');
-    this.p1HpText = q('#p1-hp-text');
-    this.p1Portrait = q('#p1-portrait');
-    this.p1PortraitImg = q('#p1-portrait-img');
-    this.p1StatusTag = q('#p1-status-tag');
-    this.p1NameTag = q('#p1-name');
-    this.p1Dots = Array.from(this.root.querySelectorAll('#p1-dots .chakra-dot'));
-    this.p1SubBadge = q('#p1-sub-badge');
+    // Screen-corner anchored multi-touch joystick & Naruto arc skill wheel
+    const isTouch =
+      navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
 
-    this.p2HpFill = q('#p2-hp-fill');
-    this.p2HpTrail = q('#p2-hp-trail');
-    this.p2HpText = q('#p2-hp-text');
-    this.p2Portrait = q('#p2-portrait');
-    this.p2PortraitImg = q('#p2-portrait-img');
-    this.p2StatusTag = q('#p2-status-tag');
-    this.p2NameTag = q('#p2-name');
-    this.p2Dots = Array.from(this.root.querySelectorAll('#p2-dots .chakra-dot'));
-    this.p2SubBadge = q('#p2-sub-badge');
+    this.controlsRoot.innerHTML = `
+      <div class="controls-layer" id="controls-layer">
+        <div class="joystick-pad" id="joystick-pad">
+          <div class="joystick-zone" id="joystick-zone">
+            <div class="joystick-knob" id="joystick-knob">${isTouch ? '移动' : 'WASD'}</div>
+          </div>
+        </div>
 
-    this.timerBox = q('#timer-box');
-    this.comboWidgets = [q('#combo-p1'), q('#combo-p2')];
-    this.comboNums = [q('#combo-num-p1'), q('#combo-num-p2')];
-    this.comboLabels = [q('#combo-lbl-p1'), q('#combo-lbl-p2')];
-    this.calloutBanners = [q('#callout-0'), q('#callout-1')];
+        <div class="skill-wheel-anchor">
+          <div class="skill-wheel">
+            <button class="wheel-btn attack-main" data-action="attack">
+              <span class="key-hint">J</span>
+              <span class="btn-title" data-title="attack">普攻</span>
+              <span class="cd-readout" data-cd="attack"></span>
+            </button>
+            <button class="wheel-btn btn-skill1" data-action="skill1">
+              <span class="key-hint">U</span>
+              <span class="btn-title" data-title="skill1">一技能</span>
+              <span class="cd-readout" data-cd="skill1"></span>
+            </button>
+            <button class="wheel-btn btn-skill2" data-action="skill2">
+              <span class="key-hint">I</span>
+              <span class="btn-title" data-title="skill2">二技能</span>
+              <span class="cd-readout" data-cd="skill2"></span>
+            </button>
+            <button class="wheel-btn btn-ult" data-action="ultimate">
+              <span class="key-hint">O</span>
+              <span class="btn-title" data-title="ultimate">奥义</span>
+              <span class="cd-readout" data-cd="ultimate">4豆</span>
+            </button>
+            <button class="wheel-btn btn-sub" data-action="substitute">
+              <span class="key-hint">L</span>
+              <span class="btn-title" data-title="substitute">替身</span>
+              <span class="cd-readout" data-cd="substitute"></span>
+            </button>
+            <button class="wheel-btn btn-scroll" data-action="scroll">
+              <span class="key-hint">K</span>
+              <span class="btn-title" data-title="scroll">秘卷</span>
+              <span class="cd-readout" data-cd="scroll"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
 
-    this.ultCutin = q('#ult-cutin');
-    this.ultCutinImg = q('#ult-cutin-img');
-    this.ultCutinTitle = q('#ult-cutin-title');
-    this.ultCutinQuote = q('#ult-cutin-quote');
+    // Portrait orientation rotate guard for phones & vertical tablets
+    this.portraitGuard.classList.add('blocking');
+    this.portraitGuard.innerHTML = `
+      <div class="rotate-phone-icon"></div>
+      <div class="portrait-title">请横屏游玩 · ROTATE</div>
+      <div class="portrait-desc">
+        《NCAUU 大乱斗》是横屏 2.5D 格斗游戏。<br/>
+        将手机或平板横过来，双手搓招体验拉满！
+      </div>
+      ${
+        canFullscreen
+          ? `<button class="portrait-btn-primary" id="btn-portrait-fullscreen">一键全屏横屏</button>`
+          : ''
+      }
+      <button class="portrait-btn-ghost" id="btn-portrait-dismiss">先在当前竖屏继续</button>
+    `;
 
-    this.controlsLayer = q('#controls-layer');
-    this.lobbyModal = q('#lobby-modal');
-    this.finishOverlay = q('#finish-overlay');
-    this.finishImg = q('#finish-img');
-    this.finishStamp = q('#finish-stamp');
-    this.finishWinner = q('#finish-winner');
-    this.finishQuote = q('#finish-quote');
+    const qs = <T extends HTMLElement>(sel: string) => this.stageRoot.querySelector(sel) as T;
+    const qc = <T extends HTMLElement>(sel: string) => this.controlsRoot.querySelector(sel) as T;
 
+    this.p1HpFill = qs('#p1-hp-fill');
+    this.p1HpTrail = qs('#p1-hp-trail');
+    this.p1HpText = qs('#p1-hp-text');
+    this.p1Portrait = qs('#p1-portrait');
+    this.p1PortraitImg = qs('#p1-portrait-img');
+    this.p1StatusTag = qs('#p1-status-tag');
+    this.p1NameTag = qs('#p1-name');
+    this.p1Dots = Array.from(this.stageRoot.querySelectorAll('#p1-dots .chakra-dot'));
+    this.p1SubBadge = qs('#p1-sub-badge');
+
+    this.p2HpFill = qs('#p2-hp-fill');
+    this.p2HpTrail = qs('#p2-hp-trail');
+    this.p2HpText = qs('#p2-hp-text');
+    this.p2Portrait = qs('#p2-portrait');
+    this.p2PortraitImg = qs('#p2-portrait-img');
+    this.p2StatusTag = qs('#p2-status-tag');
+    this.p2NameTag = qs('#p2-name');
+    this.p2Dots = Array.from(this.stageRoot.querySelectorAll('#p2-dots .chakra-dot'));
+    this.p2SubBadge = qs('#p2-sub-badge');
+
+    this.timerBox = qs('#timer-box');
+    this.comboWidgets = [qs('#combo-p1'), qs('#combo-p2')];
+    this.comboNums = [qs('#combo-num-p1'), qs('#combo-num-p2')];
+    this.comboLabels = [qs('#combo-lbl-p1'), qs('#combo-lbl-p2')];
+    this.calloutBanners = [qs('#callout-0'), qs('#callout-1')];
+
+    this.ultCutin = qs('#ult-cutin');
+    this.ultCutinImg = qs('#ult-cutin-img');
+    this.ultCutinTitle = qs('#ult-cutin-title');
+    this.ultCutinQuote = qs('#ult-cutin-quote');
+
+    this.lobbyModal = qs('#lobby-modal');
+    this.finishOverlay = qs('#finish-overlay');
+    this.finishImg = qs('#finish-img');
+    this.finishStamp = qs('#finish-stamp');
+    this.finishWinner = qs('#finish-winner');
+    this.finishQuote = qs('#finish-quote');
+
+    this.controlsLayer = qc('#controls-layer');
     this.wheelBtns = {} as Record<ActionButton, HTMLElement>;
     this.wheelCdLabels = {} as Record<ActionButton, HTMLElement>;
     this.wheelTitles = {} as Record<ActionButton, HTMLElement>;
 
     const actions: ActionButton[] = ['attack', 'skill1', 'skill2', 'ultimate', 'substitute', 'scroll'];
     for (const act of actions) {
-      this.wheelBtns[act] = q(`.wheel-btn[data-action="${act}"]`);
-      this.wheelCdLabels[act] = q(`[data-cd="${act}"]`);
-      this.wheelTitles[act] = q(`[data-title="${act}"]`);
+      this.wheelBtns[act] = qc(`.wheel-btn[data-action="${act}"]`);
+      this.wheelCdLabels[act] = qc(`[data-cd="${act}"]`);
+      this.wheelTitles[act] = qc(`[data-title="${act}"]`);
     }
   }
 
   private bindControls(): void {
-    // Top bar buttons (blur immediately so Space/Enter never re-clicks toolbar!)
-    this.root.querySelector('#btn-open-lobby')?.addEventListener('click', (e) => {
+    // Portrait guard controls
+    this.portraitGuard.querySelector('#btn-portrait-fullscreen')?.addEventListener('click', () => {
+      this.requestLandscapeFullscreen();
+    });
+    this.portraitGuard.querySelector('#btn-portrait-dismiss')?.addEventListener('click', () => {
+      this.portraitGuard.classList.remove('blocking');
+    });
+
+    // Top bar buttons
+    this.stageRoot.querySelector('#btn-open-lobby')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement)?.blur();
       this.finishOverlay.classList.remove('open');
       this.renderLobbyContents();
       this.lobbyModal.classList.add('open');
+      this.syncModalControlVisibility();
     });
 
-    this.root.querySelector('#btn-rematch-top')?.addEventListener('click', (e) => {
+    this.stageRoot.querySelector('#btn-rematch-top')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement)?.blur();
       this.finishOverlay.classList.remove('open');
       this.sim.restartMatch();
       this.syncFighterStaticHUD();
+      this.syncModalControlVisibility();
       window.focus();
     });
 
-    const wheelBtn = this.root.querySelector('#btn-toggle-wheel') as HTMLElement;
+    this.stageRoot.querySelector('#btn-fullscreen')?.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLElement)?.blur();
+      this.toggleFullscreen();
+      window.focus();
+    });
+
+    const wheelBtn = this.stageRoot.querySelector('#btn-toggle-wheel') as HTMLElement;
     wheelBtn?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement)?.blur();
       this.showTouchWheel = !this.showTouchWheel;
@@ -312,7 +417,7 @@ export class GameUI {
       window.focus();
     });
 
-    this.root.querySelector('#btn-toggle-box')?.addEventListener('click', (e) => {
+    this.stageRoot.querySelector('#btn-toggle-box')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement)?.blur();
       this.renderer.showDebugBoxes = !this.renderer.showDebugBoxes;
       window.focus();
@@ -323,80 +428,147 @@ export class GameUI {
     };
 
     // Finish screen buttons
-    this.root.querySelector('#btn-finish-rematch')?.addEventListener('click', (e) => {
+    this.stageRoot.querySelector('#btn-finish-rematch')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement)?.blur();
       this.finishOverlay.classList.remove('open');
       this.sim.restartMatch();
       this.syncFighterStaticHUD();
+      this.syncModalControlVisibility();
       window.focus();
     });
-    this.root.querySelector('#btn-finish-lobby')?.addEventListener('click', (e) => {
+    this.stageRoot.querySelector('#btn-finish-lobby')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement)?.blur();
       this.finishOverlay.classList.remove('open');
       this.renderLobbyContents();
       this.lobbyModal.classList.add('open');
+      this.syncModalControlVisibility();
     });
 
-    // Virtual Joystick Pointer Tracking
-    const zone = this.root.querySelector('#joystick-zone') as HTMLElement;
-    const knob = this.root.querySelector('#joystick-knob') as HTMLElement;
+    // ================= TRUE MULTI-TOUCH FLOATING JOYSTICK =================
+    const pad = this.controlsRoot.querySelector('#joystick-pad') as HTMLElement;
+    const zone = this.controlsRoot.querySelector('#joystick-zone') as HTMLElement;
+    const knob = this.controlsRoot.querySelector('#joystick-knob') as HTMLElement;
     let stickPointerId: number | null = null;
+    let originX = 0;
+    let originY = 0;
 
-    const updateStick = (clientX: number, clientY: number) => {
+    const updateStickVector = (clientX: number, clientY: number) => {
       const rect = zone.getBoundingClientRect();
-      const cx = rect.left + rect.width * 0.5;
-      const cy = rect.top + rect.height * 0.5;
-      const maxR = rect.width * 0.42;
-      let dx = clientX - cx;
-      let dy = clientY - cy;
+      const maxR = Math.max(36, rect.width * 0.42);
+      let dx = clientX - originX;
+      let dy = clientY - originY;
       const dist = Math.hypot(dx, dy);
       if (dist > maxR) {
         dx = (dx / dist) * maxR;
         dy = (dy / dist) * maxR;
       }
-      knob.style.transform = `translate(${dx}px, ${dy}px)`;
-      const normX = Math.abs(dx / maxR) > 0.16 ? dx / maxR : 0;
-      const normY = Math.abs(dy / maxR) > 0.16 ? dy / maxR : 0;
+      knob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      const normX = Math.abs(dx / maxR) > 0.14 ? dx / maxR : 0;
+      const normY = Math.abs(dy / maxR) > 0.14 ? dy / maxR : 0;
       this.input.setVirtualJoystick(0, true, normX, normY);
     };
 
     const resetStick = () => {
       stickPointerId = null;
-      knob.style.transform = 'translate(0px, 0px)';
+      zone.classList.remove('active');
+      zone.style.left = '';
+      zone.style.bottom = '';
+      zone.style.top = '';
+      knob.style.transform = 'translate3d(0px, 0px, 0)';
       this.input.setVirtualJoystick(0, false, 0, 0);
     };
 
-    zone.addEventListener('pointerdown', (e) => {
+    pad.addEventListener('pointerdown', (e) => {
+      if (stickPointerId !== null) return; // Ignore second finger inside pad
+      e.preventDefault();
+      sound.unlock();
       stickPointerId = e.pointerId;
-      zone.setPointerCapture(e.pointerId);
-      updateStick(e.clientX, e.clientY);
-    });
-    zone.addEventListener('pointermove', (e) => {
-      if (e.pointerId === stickPointerId) updateStick(e.clientX, e.clientY);
-    });
-    zone.addEventListener('pointerup', (e) => {
-      if (e.pointerId === stickPointerId) resetStick();
-    });
-    zone.addEventListener('pointercancel', resetStick);
-    zone.addEventListener('lostpointercapture', resetStick);
-    window.addEventListener('pointerup', resetStick);
-    window.addEventListener('blur', resetStick);
+      pad.setPointerCapture(e.pointerId);
 
-    // Virtual Skill Wheel Buttons
+      // Dynamically anchor joystick center right under user's left thumb!
+      const padRect = pad.getBoundingClientRect();
+      const zoneW = zone.offsetWidth || 120;
+      const zoneH = zone.offsetHeight || 120;
+      const halfW = zoneW * 0.5;
+      const halfH = zoneH * 0.5;
+
+      const localX = Math.max(halfW, Math.min(padRect.width - halfW, e.clientX - padRect.left));
+      const localY = Math.max(halfH, Math.min(padRect.height - halfH, e.clientY - padRect.top));
+
+      zone.style.left = `${localX - halfW}px`;
+      zone.style.top = `${localY - halfH}px`;
+      zone.style.bottom = 'auto';
+      zone.classList.add('active');
+
+      originX = padRect.left + localX;
+      originY = padRect.top + localY;
+      updateStickVector(e.clientX, e.clientY);
+    });
+
+    pad.addEventListener('pointermove', (e) => {
+      if (e.pointerId === stickPointerId) {
+        updateStickVector(e.clientX, e.clientY);
+      }
+    });
+
+    const onStickPointerEnd = (e: PointerEvent) => {
+      if (e.pointerId === stickPointerId) {
+        resetStick();
+      }
+    };
+
+    pad.addEventListener('pointerup', onStickPointerEnd);
+    pad.addEventListener('pointercancel', onStickPointerEnd);
+    pad.addEventListener('lostpointercapture', onStickPointerEnd);
+
+    // CRITICAL MULTI-TOUCH FIX: Only reset joystick if the SPECIFIC stickPointerId lifted!
+    window.addEventListener('pointerup', onStickPointerEnd);
+    window.addEventListener('pointercancel', onStickPointerEnd);
+    window.addEventListener('blur', resetStick);
+    this.cleanupFns.push(() => {
+      window.removeEventListener('pointerup', onStickPointerEnd);
+      window.removeEventListener('pointercancel', onStickPointerEnd);
+      window.removeEventListener('blur', resetStick);
+    });
+
+    // ================= TRUE MULTI-TOUCH CAPTURED SKILL BUTTONS =================
     (Object.keys(this.wheelBtns) as ActionButton[]).forEach((act) => {
       const btn = this.wheelBtns[act];
+      let activePtr: number | null = null;
+
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        sound.unlock();
+        if (activePtr !== null) return;
+        activePtr = e.pointerId;
+        try {
+          btn.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if synthetic event has no pointer capture
+        }
         btn.classList.add('pressed');
         this.input.setVirtualButton(0, act, true);
+        this.haptic(act === 'ultimate' ? 28 : act === 'attack' ? 8 : 15);
       });
-      const release = () => {
+
+      const releaseBtn = (e: PointerEvent) => {
+        if (activePtr !== null && e.pointerId !== activePtr) return;
+        activePtr = null;
         btn.classList.remove('pressed');
         this.input.setVirtualButton(0, act, false);
       };
-      btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointerleave', release);
-      btn.addEventListener('pointercancel', release);
+
+      const forceRelease = () => {
+        activePtr = null;
+        btn.classList.remove('pressed');
+        this.input.setVirtualButton(0, act, false);
+      };
+
+      btn.addEventListener('pointerup', releaseBtn);
+      btn.addEventListener('pointercancel', releaseBtn);
+      btn.addEventListener('lostpointercapture', forceRelease);
+      window.addEventListener('blur', forceRelease);
+      this.cleanupFns.push(() => window.removeEventListener('blur', forceRelease));
     });
   }
 
@@ -421,9 +593,11 @@ export class GameUI {
       this.ultCutinTitle.textContent = `${ev.fighterName} · ${ev.skillName}`;
       this.ultCutinQuote.textContent = `“${ev.quote}”`;
       this.ultCutin.classList.add('active');
+      this.haptic(35);
     });
 
     this.sim.events.on('ko', (ev) => {
+      this.haptic(50);
       setTimeout(() => {
         this.finishImg.src = ev.finishImage;
         this.finishStamp.textContent = ev.byUltimate
@@ -434,6 +608,7 @@ export class GameUI {
         this.finishWinner.textContent = `胜者：${ev.winnerName}（${ev.finishTitle}）`;
         this.finishQuote.textContent = ev.finishQuote;
         this.finishOverlay.classList.add('open');
+        this.syncModalControlVisibility();
       }, 650);
     });
   }
@@ -454,6 +629,8 @@ export class GameUI {
 
   public renderLobbyContents(): void {
     const cfg: BattleConfig = { ...this.sim.config };
+    const isTouch =
+      navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
 
     const drawLobby = () => {
       const p1Def = FIGHTER_ROSTER[cfg.p1FighterId];
@@ -464,13 +641,12 @@ export class GameUI {
           <div class="brand-logo">NCAUU 大乱斗 · DUEL ARENA</div>
           <div class="mode-tabs">
             <button class="tab-btn ${cfg.mode === 'pve' ? 'selected' : ''}" data-mode="pve">决斗场 (P1 vs AI)</button>
-            <button class="tab-btn ${cfg.mode === 'pvp' ? 'selected' : ''}" data-mode="pvp">双人同屏 (P1 vs P2)</button>
+            <button class="tab-btn ${cfg.mode === 'pvp' ? 'selected' : ''}" data-mode="pvp">双人同屏${isTouch ? '(键)' : ''}</button>
             <button class="tab-btn ${cfg.mode === 'training' ? 'selected' : ''}" data-mode="training">无限豆练习场</button>
           </div>
         </div>
 
         <div class="versus-grid">
-          <!-- P1 Card -->
           <div class="select-card p1">
             <div class="card-art"><img src="${p1Def.assets.portraitUrl}" alt="${p1Def.codename}" /></div>
             <div class="card-info">
@@ -491,15 +667,14 @@ export class GameUI {
                   .join('')}
               </div>
               <div class="moves-summary">
-                <b>U</b> ${p1Def.actions.skill1.name} ｜ <b>I</b> ${p1Def.actions.skill2.name}<br/>
-                <b>O (4豆)</b> ${p1Def.ultimateName}
+                <b>一技能</b> ${p1Def.actions.skill1.name} ｜ <b>二技能</b> ${p1Def.actions.skill2.name}<br/>
+                <b>奥义(4豆)</b> ${p1Def.ultimateName}
               </div>
             </div>
           </div>
 
           <div class="vs-emblem">VS</div>
 
-          <!-- P2 / AI Card -->
           <div class="select-card p2">
             <div class="card-art"><img src="${p2Def.assets.portraitUrl}" alt="${p2Def.codename}" /></div>
             <div class="card-info">
@@ -534,7 +709,11 @@ export class GameUI {
 
         <div class="lobby-footer">
           <div class="controls-cheatsheet">
-            P1 操控：<kbd>WASD</kbd> X/Y轴走位 ｜ <kbd>J</kbd> 5A连招 ｜ <kbd>U</kbd><kbd>I</kbd> 技能攒豆 ｜ <kbd>L / 空格</kbd> 15s替身术 ｜ <kbd>K</kbd> 秘卷 ｜ <kbd>O</kbd> 满4豆奥义终结
+            ${
+              isTouch
+                ? `左手滑动左下动态摇杆 2.5D 走位 ｜ 右手长按「普攻」无缝 5A 连招 ｜ 技能命中攒豆 ｜ 受击点亮「替身」绕后反打`
+                : `P1 操控：<kbd>WASD</kbd> 走位 ｜ 长按 <kbd>J</kbd> 5A连招 ｜ <kbd>U</kbd><kbd>I</kbd> 技能攒豆 ｜ <kbd>L / 空格</kbd> 15s替身 ｜ <kbd>K</kbd> 秘卷 ｜ <kbd>O</kbd> 满4豆奥义`
+            }
           </div>
           <button class="start-duel-btn" id="btn-confirm-duel">开战! DUEL START</button>
         </div>
@@ -579,10 +758,12 @@ export class GameUI {
 
       this.lobbyModal.querySelector('#btn-confirm-duel')?.addEventListener('click', (e) => {
         (e.currentTarget as HTMLElement)?.blur();
+        sound.unlock();
         sound.playChakraGain();
         this.lobbyModal.classList.remove('open');
         this.sim.restartMatch(cfg);
         this.syncFighterStaticHUD();
+        this.syncModalControlVisibility();
         window.focus();
       });
     };
@@ -614,7 +795,6 @@ export class GameUI {
       this.p2SubBadge
     );
 
-    // Timer
     if (this.sim.mode === 'training') {
       this.setText(this.timerBox, '∞');
       this.timerBox.classList.remove('urgent');
@@ -624,7 +804,6 @@ export class GameUI {
       this.timerBox.classList.toggle('urgent', secs <= 10);
     }
 
-    // Combo Counters
     ([0, 1] as const).forEach((slot) => {
       const f = this.sim.fighters[slot];
       const w = this.comboWidgets[slot];
@@ -644,12 +823,10 @@ export class GameUI {
       }
     });
 
-    // Hide Ultimate Cut-in once freeze ends
     if (this.sim.ultimateFreezeFrames === 0) {
       this.ultCutin.classList.remove('active');
     }
 
-    // Update P1 Arc Skill Wheel Cooldowns & Availability
     this.updateSkillWheel(f1);
   }
 
@@ -669,7 +846,6 @@ export class GameUI {
     this.setWidth(hpTrail, trailPct);
     this.setText(hpText, `${f.hp} / ${f.def.maxHp}`);
 
-    // Protection & Super Armor Portrait Highlights
     portrait.classList.toggle('armor-gold', f.superArmorFrames > 0);
     portrait.classList.toggle(
       'prot-yellow',
@@ -690,7 +866,6 @@ export class GameUI {
       this.setText(statusTag, '');
     }
 
-    // 4 Chakra Dots
     const maxReady = f.chakraDots >= 4;
     dots.forEach((dot, idx) => {
       const filled = idx < f.chakraDots;
@@ -698,7 +873,6 @@ export class GameUI {
       dot.classList.toggle('max-ready', filled && maxReady);
     });
 
-    // 15.0s Substitution Tracker (核心记替身UI!)
     if (f.subCooldown > 0) {
       this.setText(subBadge, `替身 ${(f.subCooldown / 60).toFixed(1)}s`);
       subBadge.classList.add('cooling');

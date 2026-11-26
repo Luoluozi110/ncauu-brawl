@@ -2,6 +2,11 @@ class SoundSynth {
   private ctx: AudioContext | null = null;
   public muted = false;
 
+  /** Unlock WebAudio immediately on first mobile touch/pointer gesture (iOS Safari / WeChat). */
+  public unlock(): void {
+    this.ensureCtx();
+  }
+
   private ensureCtx(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx) {

@@ -4,14 +4,23 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#07080d" />
+    <meta name="format-detection" content="telephone=no" />
     <title>NCAUU 大乱斗 | 横屏2.5D忍道格斗</title>
   </head>
   <body>
     <div id="app">
-      <canvas id="battle-canvas"></canvas>
-      <div id="ui-layer"></div>
+      <div id="stage-frame">
+        <canvas id="battle-canvas"></canvas>
+        <div id="ui-stage"></div>
+      </div>
+      <div id="controls-root"></div>
+      <div id="portrait-guard"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
