@@ -1,6 +1,8 @@
 node_modules/
 dist/
-ncauu-brawl-dist.zip
+*.zip
+.workbuddy/
+.wbapp_*.genie
 scripts/
 *.log
 .DS_Store
