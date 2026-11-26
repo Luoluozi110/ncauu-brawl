@@ -1,0 +1,7 @@
+node_modules/
+dist/
+ncauu-brawl-dist.zip
+scripts/
+*.log
+.DS_Store
+.vscode/
