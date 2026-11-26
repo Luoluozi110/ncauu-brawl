@@ -41,7 +41,7 @@ export interface CombatEvents {
   callout: {
     text: string;
     subtext?: string;
-    accent: 'yellow' | 'cyan' | 'red' | 'pink';
+    accent: 'yellow' | 'cyan' | 'red' | 'pink' | 'amber';
     slot: 0 | 1;
   };
   ko: {

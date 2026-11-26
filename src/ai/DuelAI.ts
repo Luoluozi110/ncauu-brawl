@@ -4,12 +4,99 @@ import { Fighter } from '../combat/Fighter';
 
 export type AIDifficulty = 'easy' | 'normal' | 'master';
 
+interface AIProfile {
+  decisionMinFrames: number;
+  decisionMaxFrames: number;
+  idlePauseChance: number;
+  subCheckInterval: number;
+  subMinHits: number;
+  subDamageRatio: number;
+  subChance: number;
+  comboContinueChance: number;
+  comboRespectRedProt: boolean;
+  comboCancelUltChance: number;
+  skill1Chance: number;
+  skill2Chance: number;
+  meleeChance: number;
+  ultimateChance: number;
+  scrollChance: number;
+  retreatOnInvulnChance: number;
+  moveSpeedScale: number;
+}
+
+const AI_PROFILES: Record<AIDifficulty, AIProfile> = {
+  easy: {
+    decisionMinFrames: 24,
+    decisionMaxFrames: 34,
+    idlePauseChance: 0.24,
+    subCheckInterval: 18,
+    subMinHits: 4,
+    subDamageRatio: 0.22,
+    subChance: 0.16,
+    comboContinueChance: 0.58,
+    comboRespectRedProt: false,
+    comboCancelUltChance: 0,
+    skill1Chance: 0.38,
+    skill2Chance: 0.35,
+    meleeChance: 0.58,
+    ultimateChance: 0.16,
+    scrollChance: 0.06,
+    retreatOnInvulnChance: 0.35,
+    moveSpeedScale: 0.78,
+  },
+  normal: {
+    decisionMinFrames: 16,
+    decisionMaxFrames: 24,
+    idlePauseChance: 0.12,
+    subCheckInterval: 14,
+    subMinHits: 4,
+    subDamageRatio: 0.18,
+    subChance: 0.28,
+    comboContinueChance: 0.78,
+    comboRespectRedProt: true,
+    comboCancelUltChance: 0.28,
+    skill1Chance: 0.56,
+    skill2Chance: 0.52,
+    meleeChance: 0.72,
+    ultimateChance: 0.22,
+    scrollChance: 0.09,
+    retreatOnInvulnChance: 0.65,
+    moveSpeedScale: 0.88,
+  },
+  master: {
+    decisionMinFrames: 10,
+    decisionMaxFrames: 15,
+    idlePauseChance: 0.04,
+    subCheckInterval: 10,
+    subMinHits: 3,
+    subDamageRatio: 0.15,
+    subChance: 0.38,
+    comboContinueChance: 0.92,
+    comboRespectRedProt: true,
+    comboCancelUltChance: 0.65,
+    skill1Chance: 0.78,
+    skill2Chance: 0.74,
+    meleeChance: 0.88,
+    ultimateChance: 0.3,
+    scrollChance: 0.12,
+    retreatOnInvulnChance: 0.9,
+    moveSpeedScale: 0.96,
+  },
+};
+
 export class DuelAI {
   private decisionCooldown = 0;
+  private subCheckTimer = 0;
+  private lastComboDecisionCastId = -1;
   private strafeDirY: -1 | 0 | 1 = 1;
   private cachedMove: { dx: number; dy: number } = { dx: 0, dy: 0 };
 
   constructor(public difficulty: AIDifficulty = 'normal') {}
+
+  private rollDecisionCooldown(profile: AIProfile): number {
+    const span = profile.decisionMaxFrames - profile.decisionMinFrames;
+    return profile.decisionMinFrames + Math.floor(Math.random() * (span + 1));
+  }
 
   public decide(
     self: Fighter,
@@ -21,16 +108,30 @@ export class DuelAI {
       return { dx: 0, dy: 0, press };
     }
 
-    // 1. Smart Substitution Jutsu Logic (骗替身 & 防高伤斩杀!)
+    const profile = AI_PROFILES[this.difficulty];
+
+    // 1. Human-paced Substitution Jutsu Logic (throttled reaction check, no frame-1 instant sub!)
     if (self.canSubstitute()) {
       const takingHeavyCombo =
-        self.comboHitsTaken >= 3 || self.comboDamageTaken > self.def.maxHp * 0.14;
-      const subChance =
-        this.difficulty === 'master' ? 0.22 : this.difficulty === 'normal' ? 0.12 : 0.04;
-      if (takingHeavyCombo && Math.random() < subChance) {
-        press.push('substitute');
-        return { dx: 0, dy: 0, press };
+        self.comboHitsTaken >= profile.subMinHits ||
+        self.comboDamageTaken > self.def.maxHp * profile.subDamageRatio;
+      if (takingHeavyCombo) {
+        if (this.subCheckTimer > 0) {
+          this.subCheckTimer--;
+        } else {
+          this.subCheckTimer = profile.subCheckInterval;
+          if (Math.random() < profile.subChance) {
+            press.push('substitute');
+            this.decisionCooldown = Math.max(this.decisionCooldown, 10);
+            return { dx: 0, dy: 0, press };
+          }
+        }
+      } else {
+        // Give the player a short window once combo threshold is reached
+        this.subCheckTimer = Math.floor(profile.subCheckInterval * 0.6);
       }
+    } else {
+      this.subCheckTimer = Math.floor(profile.subCheckInterval * 0.6);
     }
 
     const distX = enemy.pos.x - self.pos.x;
@@ -39,26 +140,36 @@ export class DuelAI {
     const absY = Math.abs(distY);
     const dirToEnemyX = distX >= 0 ? 1 : -1;
 
-    // Continue combo string if currently hitting or close during attack!
+    // Continue combo string (rolled ONCE per action cast so difficulty drop rate is accurate!)
     if (self.state === 'action' && self.currentAction) {
       const act = self.currentAction;
+      const cancelFrame = act.cancelWindowStart ?? 10;
       if (
-        act.nextComboAction &&
-        self.stateFrame >= (act.cancelWindowStart ?? 10) &&
-        absX < 145 &&
-        absY < 58 &&
-        enemy.protectionLevel !== 'red' // High IQ: respect Red Protection & reset!
+        self.stateFrame >= cancelFrame &&
+        self.currentActionCastId !== this.lastComboDecisionCastId
       ) {
-        press.push('attack');
-      } else if (
-        act.id === 'attack4' &&
-        self.stateFrame >= (act.cancelWindowStart ?? 12) &&
-        self.chakraDots >= 4 &&
-        enemy.subCooldown > 180 // Enemy has no Substitution! Ultimate kill window!
-      ) {
-        press.push('ultimate');
+        this.lastComboDecisionCastId = self.currentActionCastId;
+        const canContinueAgainstProt =
+          !profile.comboRespectRedProt || enemy.protectionLevel !== 'red';
+
+        if (
+          act.nextComboAction &&
+          absX < 145 &&
+          absY < 58 &&
+          canContinueAgainstProt &&
+          Math.random() < profile.comboContinueChance
+        ) {
+          press.push('attack');
+        } else if (
+          act.id === 'attack4' &&
+          self.chakraDots >= 4 &&
+          enemy.subCooldown > 180 &&
+          Math.random() < profile.comboCancelUltChance
+        ) {
+          press.push('ultimate');
+        }
       }
-      return { dx: dirToEnemyX, dy: 0, press };
+      return { dx: dirToEnemyX * profile.moveSpeedScale, dy: 0, press };
     }
 
     if (this.decisionCooldown > 0) {
@@ -66,32 +177,43 @@ export class DuelAI {
       return { ...this.cachedMove, press };
     }
 
-    this.decisionCooldown = this.difficulty === 'master' ? 6 : 11;
+    this.decisionCooldown = this.rollDecisionCooldown(profile);
 
-    // 2. Respect Red Protection (见好就收，拉开Y轴防反打!)
-    if (enemy.protectionLevel === 'red' || enemy.invulnFrames > 8) {
+    // Occasional brief hesitation/spacing pause so players have clear openings
+    if (Math.random() < profile.idlePauseChance) {
+      this.cachedMove = { dx: 0, dy: 0 };
+      return { ...this.cachedMove, press };
+    }
+
+    // 2. Respect Red Protection / Invuln (scaled by difficulty)
+    if (
+      (enemy.protectionLevel === 'red' || enemy.invulnFrames > 8) &&
+      Math.random() < profile.retreatOnInvulnChance
+    ) {
       this.cachedMove = {
-        dx: -dirToEnemyX * 0.85,
-        dy: self.pos.y > (LANE_MIN_Y + LANE_MAX_Y) * 0.5 ? -0.9 : 0.9,
+        dx: -dirToEnemyX * 0.8 * profile.moveSpeedScale,
+        dy:
+          (self.pos.y > (LANE_MIN_Y + LANE_MAX_Y) * 0.5 ? -0.85 : 0.85) *
+          profile.moveSpeedScale,
       };
       return { ...this.cachedMove, press };
     }
 
-    // 3. Ultimate Finisher Check (满4豆斩杀或对手无替身爆发)
+    // 3. Ultimate Finisher Check
     if (
       self.chakraDots >= 4 &&
-      absX < 280 &&
-      absY < 85 &&
+      absX < 275 &&
+      absY < 82 &&
       enemy.invulnFrames === 0 &&
-      (enemy.hp < enemy.def.maxHp * 0.42 || enemy.subCooldown > 200) &&
-      Math.random() < 0.35
+      (enemy.hp < enemy.def.maxHp * 0.4 || enemy.subCooldown > 200) &&
+      Math.random() < profile.ultimateChance
     ) {
       press.push('ultimate');
       return { dx: dirToEnemyX, dy: 0, press };
     }
 
     // 4. Secret Scroll Usage
-    if (self.scrollCooldown === 0 && Math.random() < 0.14) {
+    if (self.scrollCooldown === 0 && Math.random() < profile.scrollChance) {
       if (self.scrollId === 'chakra_charge' && self.chakraDots < 4 && absX > 260) {
         press.push('scroll');
         return { dx: 0, dy: 0, press };
@@ -100,32 +222,72 @@ export class DuelAI {
         press.push('scroll');
         return { dx: 0, dy: 0, press };
       }
-      if (self.scrollId === 'super_armor' && absX < 240) {
+      if (self.scrollId === 'super_armor' && absX < 230) {
         press.push('scroll');
       }
     }
 
-    // 5. Skill 2 Logic: 米老鼠 uses「鬼叫」at close-mid range (anti-rush / OTG), 猪猪糖 uses Star Fan at range
+    // 5. Skill 2 Logic:
+    // 米老鼠 uses「鬼叫」at close-mid range, 凛凛 uses「焦糖瞬步斩」at mid-close gap-close range,
+    // 钻头 uses「钻地袭」at mid-long Y-axis range, 猪猪糖 uses Star Fan at close-long range
     const isScreech = self.def.id === 'balloon_brawler';
-    if (self.skill2Cooldown === 0) {
-      if (isScreech && absX < 215 && absY < 105 && enemy.invulnFrames === 0) {
+    const isFlashStep = self.def.id === 'canele_duelist';
+    const isDrillBurrow = self.def.id === 'drill_breaker';
+    if (self.skill2Cooldown === 0 && enemy.invulnFrames === 0) {
+      if (
+        isScreech &&
+        absX < 155 &&
+        absY < 80 &&
+        Math.random() < profile.skill2Chance
+      ) {
         press.push('skill2');
         this.cachedMove = { dx: dirToEnemyX, dy: 0 };
         return { ...this.cachedMove, press };
       }
-      if (!isScreech && absX > 150 && absX < 460 && absY < 75) {
+      if (
+        isFlashStep &&
+        absX < 285 &&
+        absY < 68 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
+      if (
+        isDrillBurrow &&
+        absX < 380 &&
+        absY < 92 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
+      if (
+        !isScreech &&
+        !isFlashStep &&
+        !isDrillBurrow &&
+        absX < 460 &&
+        absY < 85 &&
+        Math.random() < profile.skill2Chance
+      ) {
         press.push('skill2');
         this.cachedMove = { dx: dirToEnemyX, dy: 0 };
         return { ...this.cachedMove, press };
       }
     }
 
-    // 6. Skill 1 Engagement (includes OTG 扫地 when enemy is knocked down!)
+    // 6. Skill 1 Engagement (includes OTG 扫地 when enemy is knocked down)
+    const skill1RangeX =
+      self.def.id === 'canele_duelist' || self.def.id === 'drill_breaker' ? 355 : 300;
     if (
       self.skill1Cooldown === 0 &&
-      absX < 310 &&
-      absY < 56 &&
-      (enemy.state !== 'wakeup' && enemy.invulnFrames === 0)
+      absX < skill1RangeX &&
+      absY < 58 &&
+      enemy.state !== 'wakeup' &&
+      enemy.invulnFrames === 0 &&
+      Math.random() < profile.skill1Chance
     ) {
       press.push('skill1');
       this.cachedMove = { dx: dirToEnemyX, dy: 0 };
@@ -133,25 +295,36 @@ export class DuelAI {
     }
 
     // 7. Close-range Melee A-String Starter
-    if (absX < 105 && absY < 40 && enemy.state !== 'knockdown' && enemy.invulnFrames === 0) {
+    if (
+      absX < 105 &&
+      absY < 40 &&
+      enemy.state !== 'knockdown' &&
+      enemy.invulnFrames === 0 &&
+      Math.random() < profile.meleeChance
+    ) {
       press.push('attack');
       this.cachedMove = { dx: dirToEnemyX, dy: 0 };
       return { ...this.cachedMove, press };
     }
 
     // 8. Z-Pattern Y-axis weaving movement (with melee deadzone so AI never ping-pongs across player X!)
-    if (Math.random() < 0.22) {
+    if (Math.random() < 0.25) {
       this.strafeDirY = this.strafeDirY === 1 ? -1 : 1;
     }
     if (self.pos.y <= LANE_MIN_Y + 18) this.strafeDirY = 1;
     if (self.pos.y >= LANE_MAX_Y - 18) this.strafeDirY = -1;
 
-    let moveX = absX > 88 ? dirToEnemyX : absX < 62 ? -dirToEnemyX * 0.5 : 0;
-    let moveY: number = this.strafeDirY * 0.7;
+    const moveX =
+      (absX > 92 ? dirToEnemyX : absX < 62 ? -dirToEnemyX * 0.5 : 0) *
+      profile.moveSpeedScale;
+    let moveY: number = this.strafeDirY * 0.68 * profile.moveSpeedScale;
 
     // Align Y smoothly when within engagement range
     if (absX < 190) {
-      moveY = Math.abs(distY) > 18 ? (distY > 0 ? 0.85 : -0.85) : 0;
+      moveY =
+        Math.abs(distY) > 18
+          ? (distY > 0 ? 0.8 : -0.8) * profile.moveSpeedScale
+          : 0;
     }
 
     this.cachedMove = { dx: moveX, dy: moveY };

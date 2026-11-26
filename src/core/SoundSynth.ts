@@ -188,6 +188,134 @@ class SoundSynth {
     lfo.stop(now + 0.66);
   }
 
+  /** Crisp metallic blade-saucer chime + slicing whoosh for 凛凛's 「银盘回旋镖」 */
+  public playSilverSlash(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [1180, 1760].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.03);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.45, now + 0.07 + idx * 0.03);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.62, now + 0.22 + idx * 0.03);
+      gain.gain.setValueAtTime(idx === 0 ? 0.16 : 0.11, now + idx * 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24 + idx * 0.03);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.03);
+      osc.stop(now + 0.25 + idx * 0.03);
+    });
+  }
+
+  /** Stylish anime glasses-glint ping + flash-step dash swoosh for 凛凛's 「焦糖瞬步斩」 */
+  public playFlashStep(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // High crystalline glasses-glint chime
+    const ping = ctx.createOscillator();
+    const pGain = ctx.createGain();
+    ping.type = 'sine';
+    ping.frequency.setValueAtTime(1568, now);
+    ping.frequency.setValueAtTime(2093, now + 0.045);
+    pGain.gain.setValueAtTime(0.15, now);
+    pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    ping.connect(pGain);
+    pGain.connect(ctx.destination);
+    ping.start(now);
+    ping.stop(now + 0.23);
+
+    // Sleek dash whoosh
+    const dash = ctx.createOscillator();
+    const dGain = ctx.createGain();
+    dash.type = 'sawtooth';
+    dash.frequency.setValueAtTime(520, now);
+    dash.frequency.exponentialRampToValueAtTime(140, now + 0.15);
+    dGain.gain.setValueAtTime(0.12, now);
+    dGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    dash.connect(dGain);
+    dGain.connect(ctx.destination);
+    dash.start(now);
+    dash.stop(now + 0.17);
+  }
+
+  /** Punchy caramel-cream detonation pop for 凛凛's 「焦糖可露丽爆弹」 */
+  public playCaramelPop(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const boom = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    boom.type = 'triangle';
+    boom.frequency.setValueAtTime(280, now);
+    boom.frequency.exponentialRampToValueAtTime(48, now + 0.2);
+    bGain.gain.setValueAtTime(0.32, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    boom.connect(bGain);
+    bGain.connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.23);
+
+    const sparkle = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    sparkle.type = 'sine';
+    sparkle.frequency.setValueAtTime(988, now + 0.02);
+    sparkle.frequency.exponentialRampToValueAtTime(1976, now + 0.14);
+    sGain.gain.setValueAtTime(0.12, now + 0.02);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    sparkle.connect(sGain);
+    sGain.connect(ctx.destination);
+    sparkle.start(now + 0.02);
+    sparkle.stop(now + 0.17);
+  }
+
+  /** High-RPM revving spiral energy drill SFX for 「钻头」! */
+  public playDrillRev(heavy = false): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = heavy ? 0.58 : 0.34;
+
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(heavy ? 110 : 155, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 540 : 480, now + dur * 0.65);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 240 : 210, now + dur);
+
+    lfo.type = 'triangle';
+    lfo.frequency.setValueAtTime(heavy ? 36 : 44, now); // Mechanical drill spin pulse
+    lfoGain.gain.setValueAtTime(55, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(950, now);
+    filter.Q.setValueAtTime(1.8, now);
+
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(heavy ? 0.28 : 0.2, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + dur + 0.02);
+    lfo.stop(now + dur + 0.02);
+  }
+
   public playKO(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;

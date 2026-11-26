@@ -580,6 +580,7 @@ export class GameUI {
         cyan: '#00F0FF',
         red: '#FF1E42',
         pink: '#FF2A85',
+        amber: '#FFB800',
       };
       el.style.background = bgMap[ev.accent];
       el.style.color = ev.accent === 'red' || ev.accent === 'pink' ? '#FFFFFF' : '#000000';
@@ -846,17 +847,21 @@ export class GameUI {
     this.setWidth(hpTrail, trailPct);
     this.setText(hpText, `${f.hp} / ${f.def.maxHp}`);
 
-    portrait.classList.toggle('armor-gold', f.superArmorFrames > 0);
+    const isInvuln = f.invulnFrames > 0;
+    portrait.classList.toggle('invuln-cyan', isInvuln);
+    portrait.classList.toggle('armor-gold', !isInvuln && f.superArmorFrames > 0);
     portrait.classList.toggle(
       'prot-yellow',
-      f.superArmorFrames === 0 && f.protectionLevel === 'yellow'
+      !isInvuln && f.superArmorFrames === 0 && f.protectionLevel === 'yellow'
     );
     portrait.classList.toggle(
       'prot-red',
-      f.superArmorFrames === 0 && f.protectionLevel === 'red'
+      !isInvuln && f.superArmorFrames === 0 && f.protectionLevel === 'red'
     );
 
-    if (f.superArmorFrames > 0) {
+    if (isInvuln) {
+      this.setText(statusTag, '无敌保护');
+    } else if (f.superArmorFrames > 0) {
       this.setText(statusTag, '霸体金身');
     } else if (f.protectionLevel === 'red') {
       this.setText(statusTag, '红保加速');

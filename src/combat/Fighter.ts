@@ -15,6 +15,7 @@ import {
 export const MAX_CHAKRA_DOTS = 4;
 export const INITIAL_CHAKRA_DOTS = 2;
 export const SUBSTITUTE_COOLDOWN_FRAMES = 15 * 60; // Classic 15.0s Naruto Mobile rule
+export const SUBSTITUTE_INVULN_FRAMES = 72; // 1.2s brief invincibility after Substitution Jutsu
 export const KNOCKDOWN_DURATION_FRAMES = 38;
 export const WAKEUP_INVULN_FRAMES = 28;
 export const BASE_GRAVITY = 0.7;

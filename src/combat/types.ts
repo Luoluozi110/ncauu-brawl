@@ -56,9 +56,14 @@ export interface ProjectileSpawnSpec {
     | 'pixel_star_fan'
     | 'bouncing_balloon'
     | 'ghost_screech'
+    | 'drill_burrow'
+    | 'giga_drill_beam'
     | 'earth_tremor'
     | 'master_spark_beam'
-    | 'pink_meteor';
+    | 'pink_meteor'
+    | 'silver_saucer'
+    | 'canele_bomb'
+    | 'canele_feast';
   offsetX: number;
   offsetZ: number;
 }
@@ -83,7 +88,7 @@ export interface ActionFrameData {
   };
   hitboxes: HitboxSpec[];
   spawns?: ProjectileSpawnSpec[];
-  vfxTag?: 'slash_cyan' | 'slash_pink' | 'spark_gold' | 'balloon_slam' | 'chakra_burst';
+  vfxTag?: 'slash_cyan' | 'slash_pink' | 'slash_amber' | 'spark_gold' | 'balloon_slam' | 'chakra_burst';
 }
 
 export interface FighterAssetsConfig {

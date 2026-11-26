@@ -39,6 +39,7 @@ interface FloatingDamage {
 }
 
 const SCREECH_WORDS = ['啊啊啊啊!!', '鬼叫警告!!', '破音!!', 'WAAAAGH!!'];
+const FEAST_WORDS = ['千刃盛宴!!', '下午茶时间!!', '甜度满分!!', '优雅退场!!'];
 
 function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
   return {
@@ -164,6 +165,24 @@ export class BattleRenderer {
           kind: 'dust',
         });
       }
+      // Cyan teleport arrival burst so the player immediately spots their reappear & invuln state
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const spd = 3 + Math.random() * 4.5;
+        this.particles.push({
+          x: ev.newX,
+          y: ev.newY,
+          z: 56,
+          vx: Math.cos(ang) * spd,
+          vy: (Math.random() - 0.5) * 1.5,
+          vz: Math.sin(ang) * spd + 1.2,
+          size: 5 + Math.random() * 5,
+          color: i % 2 === 0 ? '#00F0FF' : '#FFFFFF',
+          age: 0,
+          maxAge: 16,
+          kind: 'spark',
+        });
+      }
     });
 
     sim.events.on('callout', (ev) => {
@@ -193,6 +212,48 @@ export class BattleRenderer {
           maxAge: 16,
           kind: 'dust',
         });
+      }
+    }
+
+    // Spawn caramel-starburst particles on 凛凛's Canelé Bomb pop & Ultimate Feast
+    for (const p of sim.projectiles) {
+      if (p.kind === 'canele_bomb' && p.age === p.activeStartAge) {
+        this.camera.triggerShake(10, 7.5);
+        for (let i = 0; i < 18; i++) {
+          const ang = (i / 18) * Math.PI * 2 + Math.random() * 0.2;
+          const spd = 4.5 + Math.random() * 9.5;
+          this.particles.push({
+            x: p.pos.x,
+            y: p.pos.y,
+            z: 48,
+            vx: Math.cos(ang) * spd,
+            vy: (Math.random() - 0.5) * 3.0,
+            vz: Math.sin(ang) * spd + 3.5,
+            size: 5 + Math.random() * 7,
+            color: i % 3 === 0 ? '#FFFFFF' : i % 2 === 0 ? '#FFB800' : '#A855F7',
+            age: 0,
+            maxAge: 16 + Math.floor(Math.random() * 8),
+            kind: 'spark',
+          });
+        }
+      } else if (p.kind === 'canele_feast' && p.age % 3 === 0) {
+        for (let i = 0; i < 3; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = 45 + Math.random() * 150;
+          this.particles.push({
+            x: p.pos.x + Math.cos(ang) * r,
+            y: p.pos.y + Math.sin(ang) * 42,
+            z: 20 + Math.random() * 120,
+            vx: (Math.random() - 0.5) * 6,
+            vy: (Math.random() - 0.5) * 1.5,
+            vz: 2.5 + Math.random() * 5,
+            size: 4 + Math.random() * 5,
+            color: i === 0 ? '#FFE600' : i === 1 ? '#E2E8F0' : '#A855F7',
+            age: 0,
+            maxAge: 14,
+            kind: 'spark',
+          });
+        }
       }
     }
 
@@ -411,8 +472,15 @@ export class BattleRenderer {
     );
     ctx.fill();
 
-    ctx.strokeStyle = f.superArmorFrames > 0 ? '#FFE600' : f.slot === 0 ? '#00F0FF' : '#FF2A85';
-    ctx.lineWidth = f.superArmorFrames > 0 ? 5 : 3;
+    ctx.strokeStyle =
+      f.invulnFrames > 0
+        ? '#00F0FF'
+        : f.superArmorFrames > 0
+        ? '#FFE600'
+        : f.slot === 0
+        ? '#00F0FF'
+        : '#FF2A85';
+    ctx.lineWidth = f.invulnFrames > 0 || f.superArmorFrames > 0 ? 5 : 3;
     ctx.beginPath();
     ctx.ellipse(
       proj.sx,
@@ -425,8 +493,42 @@ export class BattleRenderer {
     );
     ctx.stroke();
 
-    // Fast radial Super Armor Golden Body glow behind fighter (no slow shadowBlur!)
-    if (f.superArmorFrames > 0) {
+    // Crisp cyan-white Invincibility Barrier glow behind fighter (fades smoothly in final 12 frames)
+    if (f.invulnFrames > 0) {
+      const fade = Math.min(1, f.invulnFrames / 12);
+      const pulse = 1 + Math.sin(f.invulnFrames * 0.45) * 0.06;
+      const rad = 110 * proj.depthScale * pulse;
+      const invGrad = ctx.createRadialGradient(
+        proj.sx,
+        proj.sy - 95,
+        14,
+        proj.sx,
+        proj.sy - 95,
+        rad
+      );
+      invGrad.addColorStop(0, `rgba(224, 251, 255, ${(0.42 * fade).toFixed(3)})`);
+      invGrad.addColorStop(0.65, `rgba(0, 240, 255, ${(0.22 * fade).toFixed(3)})`);
+      invGrad.addColorStop(1, 'rgba(0, 240, 255, 0)');
+      ctx.fillStyle = invGrad;
+      ctx.beginPath();
+      ctx.arc(proj.sx, proj.sy - 95, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(0, 240, 255, ${(0.75 * fade).toFixed(3)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(
+        proj.sx,
+        proj.groundSy - 4,
+        (68 + Math.sin(f.invulnFrames * 0.5) * 5) * proj.depthScale,
+        22 * proj.depthScale,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
+    } else if (f.superArmorFrames > 0) {
+      // Fast radial Super Armor Golden Body glow behind fighter (no slow shadowBlur!)
       const auraGrad = ctx.createRadialGradient(
         proj.sx,
         proj.sy - 95,
@@ -494,8 +596,8 @@ export class BattleRenderer {
 
     ctx.translate(proj.sx + vibX, proj.sy + vibY + hopOffsetY);
 
-    if (f.invulnFrames > 0 && Math.floor(f.invulnFrames / 2) % 2 === 0) {
-      ctx.globalAlpha = 0.58;
+    if (f.invulnFrames > 0) {
+      ctx.globalAlpha = Math.floor(f.invulnFrames / 3) % 2 === 0 ? 0.56 : 0.86;
     }
 
     ctx.scale(f.facing * proj.depthScale * squashX, proj.depthScale * squashY);
@@ -523,6 +625,35 @@ export class BattleRenderer {
       this.drawActionSlashVFX(ctx, f.currentAction.vfxTag, f.stateFrame);
     }
 
+    // Iconic anime bottom-rim glasses glint flash for 凛凛 on flash-step / ultimate!
+    if (
+      f.def.id === 'canele_duelist' &&
+      f.state === 'action' &&
+      ((f.currentAction?.id === 'skill2' && f.stateFrame >= 1 && f.stateFrame <= 10) ||
+        (f.currentAction?.id === 'ultimate' && f.stateFrame <= 18))
+    ) {
+      const pulse = 1 - Math.abs(f.stateFrame - 5) / 6;
+      const glintR = 16 + Math.max(0, pulse) * 26;
+      ctx.save();
+      ctx.translate(14, -158);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#FFB800';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const rad = i % 2 === 0 ? glintR : glintR * 0.22;
+        const ang = (i * Math.PI) / 4;
+        const gx = Math.cos(ang) * rad;
+        const gy = Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(gx, gy);
+        else ctx.lineTo(gx, gy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
@@ -543,6 +674,23 @@ export class BattleRenderer {
       ctx.stroke();
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 4;
+      ctx.stroke();
+    } else if (tag === 'slash_amber') {
+      // Twin crisp silverware fencing slash arcs in caramel gold + electric violet
+      ctx.strokeStyle = '#FFB800';
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(32, -84, 92, -0.92, 0.72);
+      ctx.stroke();
+      ctx.strokeStyle = '#A855F7';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(24, -76, 76, -0.75, 0.95);
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(32, -84, 92, -0.72, 0.56);
       ctx.stroke();
     } else if (tag === 'balloon_slam') {
       ctx.strokeStyle = '#FFE600';
@@ -565,7 +713,7 @@ export class BattleRenderer {
     y: number,
     age: number,
     maxAge: number,
-    kind: 'wood_log' | 'grey_plush',
+    kind: 'wood_log' | 'grey_plush' | 'canele_plate',
     camX: number,
     camY: number
   ): void {
@@ -586,6 +734,33 @@ export class BattleRenderer {
       ctx.beginPath();
       ctx.arc(-18, -72, 12, 0, Math.PI * 2);
       ctx.arc(18, -72, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (kind === 'canele_plate') {
+      // 凛凛's signature steaming Canelé on a silver saucer decoy!
+      ctx.fillStyle = '#CBD5E1';
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(0, -18, 36, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Caramelized fluted Canelé body
+      ctx.fillStyle = '#5C2C16';
+      ctx.beginPath();
+      ctx.moveTo(-18, -20);
+      ctx.lineTo(-14, -56);
+      ctx.quadraticCurveTo(0, -64, 14, -56);
+      ctx.lineTo(18, -20);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Golden yellow cream dollop on top
+      ctx.fillStyle = '#FFE047';
+      ctx.beginPath();
+      ctx.ellipse(0, -58, 9, 6, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     } else {
@@ -613,7 +788,7 @@ export class BattleRenderer {
     const pt = project25D(renderPos, camX, camY);
     ctx.save();
 
-    if (p.kind !== 'ghost_screech') {
+    if (p.kind !== 'ghost_screech' && p.kind !== 'canele_feast') {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
       ctx.beginPath();
       ctx.ellipse(pt.sx, pt.groundSy - 3, p.halfW * 0.7, 10, 0, 0, Math.PI * 2);
@@ -721,6 +896,100 @@ export class BattleRenderer {
         break;
       }
 
+      case 'drill_burrow': {
+        // 钻头 2技能：高速破土黄金螺旋钻柱 + 飞溅岩块与电光环!
+        ctx.scale(p.facing, 1);
+        const spin = p.age * 0.45;
+        // Ground fracture ring showing huge Y-axis OTG zone
+        ctx.strokeStyle = '#FF8800';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * 0.9, 28, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Spinning golden-orange upward-angled drill cone erupting from earth
+        ctx.save();
+        ctx.rotate(0.28);
+        const coneGrad = ctx.createLinearGradient(-48, -125, 48, 0);
+        coneGrad.addColorStop(0, '#FFF3B0');
+        coneGrad.addColorStop(0.45, '#FF9500');
+        coneGrad.addColorStop(1, '#D9480F');
+        ctx.fillStyle = coneGrad;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, -132);
+        ctx.lineTo(44, -8);
+        ctx.lineTo(-44, -8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Animated spiral threads along the drill cone
+        ctx.strokeStyle = '#00E5FF';
+        ctx.lineWidth = 4;
+        for (let i = 0; i < 4; i++) {
+          const t = ((i / 4 + (spin % 1)) % 1);
+          const y = -12 - t * 105;
+          const hw = 40 * (1 - t * 0.85);
+          ctx.beginPath();
+          ctx.moveTo(-hw, y + 6);
+          ctx.lineTo(hw, y - 6);
+          ctx.stroke();
+        }
+        ctx.restore();
+        break;
+      }
+
+      case 'giga_drill_beam': {
+        // 钻头 奥义：超银河巨钻正面螺旋贯通碾压!
+        ctx.scale(p.facing, 1);
+        const pulse = 1 + Math.sin(p.age * 0.95) * 0.08;
+        const len = 320 * pulse;
+        const baseR = 118 * pulse;
+
+        // Outer electric-cyan vortex aura
+        const aura = ctx.createRadialGradient(20, -90, 20, 20, -90, len * 0.72);
+        aura.addColorStop(0, 'rgba(255, 220, 80, 0.55)');
+        aura.addColorStop(0.55, 'rgba(0, 229, 255, 0.25)');
+        aura.addColorStop(1, 'rgba(0, 229, 255, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(20, -90, len * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Giant horizontal golden Giga Drill cone!
+        const drillGrad = ctx.createLinearGradient(-len * 0.45, -90 - baseR, len * 0.55, -90 + baseR);
+        drillGrad.addColorStop(0, '#FF6B00');
+        drillGrad.addColorStop(0.45, '#FFE600');
+        drillGrad.addColorStop(0.75, '#FFFFFF');
+        drillGrad.addColorStop(1, '#00E5FF');
+        ctx.fillStyle = drillGrad;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(len * 0.62, -90);
+        ctx.lineTo(-len * 0.48, -90 - baseR);
+        ctx.lineTo(-len * 0.48, -90 + baseR);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Fast-spinning spiral ridges across the Giga Drill
+        ctx.strokeStyle = '#090A0F';
+        ctx.lineWidth = 6;
+        const shift = (p.age * 16) % 52;
+        for (let rx = -len * 0.42 + shift; rx < len * 0.52; rx += 52) {
+          const frac = 1 - (rx + len * 0.48) / (len * 1.1);
+          const halfH = Math.max(8, baseR * frac);
+          ctx.beginPath();
+          ctx.moveTo(rx - 14, -90 - halfH);
+          ctx.lineTo(rx + 14, -90 + halfH);
+          ctx.stroke();
+        }
+        break;
+      }
+
       case 'bouncing_balloon': {
         ctx.fillStyle = '#FF66B5';
         ctx.strokeStyle = '#000000';
@@ -784,6 +1053,274 @@ export class BattleRenderer {
         ctx.beginPath();
         ctx.arc(0, -95, r * 0.82, 0, Math.PI * 2);
         ctx.stroke();
+        break;
+      }
+
+      case 'silver_saucer': {
+        // 凛凛 1技能：银盘回旋镖 (高速旋转金属银盘 + 焦糖紫金切风环 + 环绕刀叉光刃)
+        const spin = p.age * 0.55 * p.facing;
+        ctx.save();
+        ctx.translate(0, -56);
+
+        // Outer amber-violet boomerang energy trail
+        ctx.strokeStyle = '#A855F7';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 56, 22, 0, spin, spin + Math.PI * 1.45);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FFB800';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 48, 18, 0, spin + Math.PI, spin + Math.PI * 2.35);
+        ctx.stroke();
+
+        // Gleaming metallic silver saucer disc
+        const discGrad = ctx.createLinearGradient(-40, -14, 40, 14);
+        discGrad.addColorStop(0, '#F8FAFC');
+        discGrad.addColorStop(0.45, '#94A3B8');
+        discGrad.addColorStop(0.75, '#FFFFFF');
+        discGrad.addColorStop(1, '#64748B');
+        ctx.fillStyle = discGrad;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 40, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner dish rim + orbiting silverware glints
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 24, 8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Orbiting silver blade needles
+        for (let b = 0; b < 2; b++) {
+          const ang = spin + b * Math.PI;
+          const bx = Math.cos(ang) * 46;
+          const by = Math.sin(ang) * 16;
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(ang + Math.PI * 0.5);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(0, -16);
+          ctx.lineTo(5, 8);
+          ctx.lineTo(0, 14);
+          ctx.lineTo(-5, 8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+        break;
+      }
+
+      case 'canele_bomb': {
+        // 凛凛 2技能：延时焦糖可露丽爆弹 (蓄力悬停 -> 巨幅焦糖奶油星爆!)
+        const detAge = p.activeStartAge ?? 16;
+        if (p.age < detAge) {
+          const charge = p.age / detAge;
+          const bob = Math.sin(p.age * 0.5) * 6;
+          const pulseScale = 1 + charge * 0.25 + Math.sin(p.age * 1.4) * 0.08;
+
+          // Ground danger preview ring showing exact wide-Y blast zone!
+          ctx.strokeStyle = charge > 0.65 ? '#FFB800' : '#A855F7';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.halfW * (0.35 + charge * 0.65), 44 * (0.35 + charge * 0.65), 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Floating spinning silver plate + Canelé pastry building golden heat
+          ctx.save();
+          ctx.translate(0, -48 + bob);
+          ctx.scale(pulseScale, pulseScale);
+
+          ctx.fillStyle = '#CBD5E1';
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.ellipse(0, 12, 32, 10, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = charge > 0.72 && p.age % 2 === 0 ? '#FFB800' : '#5C2C16';
+          ctx.beginPath();
+          ctx.moveTo(-16, 10);
+          ctx.lineTo(-12, -22);
+          ctx.quadraticCurveTo(0, -29, 12, -22);
+          ctx.lineTo(16, 10);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#FFE047';
+          ctx.beginPath();
+          ctx.ellipse(0, -24, 8, 5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          // DETONATED! Radiant caramelized gold + violet star burst!
+          const blastProg = (p.age - detAge) / Math.max(1, p.maxAge - detAge);
+          const fade = Math.max(0, 1 - blastProg * 0.92);
+          ctx.globalAlpha = fade;
+
+          const rad = 55 + blastProg * (p.halfW + 18);
+          const grad = ctx.createRadialGradient(0, -68, 10, 0, -68, rad);
+          grad.addColorStop(0, '#FFFFFF');
+          grad.addColorStop(0.35, '#FFE047');
+          grad.addColorStop(0.7, '#FFB800');
+          grad.addColorStop(0.92, '#A855F7');
+          grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, -68, rad, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Sharp anime starburst polygon
+          ctx.save();
+          ctx.translate(0, -68);
+          ctx.rotate(blastProg * 0.9);
+          ctx.strokeStyle = '#000000';
+          ctx.fillStyle = '#FFE047';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          const spikes = 16;
+          for (let i = 0; i < spikes; i++) {
+            const sr = i % 2 === 0 ? rad * 0.95 : rad * 0.42;
+            const a = (i / spikes) * Math.PI * 2;
+            const sx = Math.cos(a) * sr;
+            const sy = Math.sin(a) * sr;
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+
+          // Ground OTG shockwave ellipse
+          ctx.strokeStyle = '#FFB800';
+          ctx.lineWidth = 7 * (1 - blastProg * 0.65);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.halfW * (0.55 + blastProg * 0.45), 48, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        break;
+      }
+
+      case 'canele_feast': {
+        // 凛凛 奥义：午后茶会·千刃可露丽盛宴!
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.82 ? (1 - progress) / 0.18 : 1;
+        ctx.globalAlpha = Math.max(0, fade);
+
+        // 1. Giant gleaming silver banquet platter ring on the ground
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * 0.92, 68, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#FFB800';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * 0.74, 54, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 2. Molten caramel-gold & violet energy pillar
+        const pulse = 1 + Math.sin(p.age * 0.7) * 0.1;
+        const pillarGrad = ctx.createRadialGradient(0, -95, 16, 0, -95, 190 * pulse);
+        pillarGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+        pillarGrad.addColorStop(0.35, 'rgba(255, 184, 0, 0.78)');
+        pillarGrad.addColorStop(0.7, 'rgba(168, 85, 247, 0.42)');
+        pillarGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+        ctx.fillStyle = pillarGrad;
+        ctx.beginPath();
+        ctx.arc(0, -95, 190 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Colossal iconic Canelé silhouette rising from center silver saucer
+        ctx.save();
+        ctx.translate(0, -18 + Math.sin(p.age * 0.45) * 6);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.ellipse(0, -4, 96, 26, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#5C2C16';
+        ctx.beginPath();
+        ctx.moveTo(-52, -8);
+        ctx.lineTo(-40, -112);
+        ctx.quadraticCurveTo(0, -132, 40, -112);
+        ctx.lineTo(52, -8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Glowing golden cream crown
+        ctx.fillStyle = '#FFE047';
+        ctx.beginPath();
+        ctx.ellipse(0, -118, 24, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // 4. Whirling storm of 8 gleaming silver forks & knives slashing across the banquet!
+        for (let i = 0; i < 8; i++) {
+          const ang = p.age * 0.34 + (i * Math.PI) / 4;
+          const rx = Math.cos(ang) * (120 + (i % 2) * 62);
+          const ry = -95 + Math.sin(ang) * 76;
+          ctx.save();
+          ctx.translate(rx, ry);
+          ctx.rotate(ang + Math.PI * 0.5);
+
+          // Slash trail behind each blade
+          ctx.strokeStyle = i % 2 === 0 ? '#FFB800' : '#A855F7';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(0, 18);
+          ctx.lineTo(0, 56);
+          ctx.stroke();
+
+          // Gleaming silver blade / fork silhouette
+          ctx.fillStyle = '#F8FAFC';
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(0, -28);
+          ctx.lineTo(7, 10);
+          ctx.lineTo(3, 22);
+          ctx.lineTo(-3, 22);
+          ctx.lineTo(-7, 10);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 5. Bold comic manga feast callout flash
+        const wordIdx = Math.floor(p.age / 14) % FEAST_WORDS.length;
+        ctx.save();
+        ctx.translate(0, -182 - progress * 24);
+        ctx.rotate(Math.sin(p.age * 0.5) * 0.08);
+        ctx.font = '900 34px "Arial Black", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText(FEAST_WORDS[wordIdx], 0, 0);
+        ctx.fillStyle = p.age % 6 < 3 ? '#FFE047' : '#FFFFFF';
+        ctx.fillText(FEAST_WORDS[wordIdx], 0, 0);
+        ctx.restore();
         break;
       }
     }

@@ -12,6 +12,7 @@ import {
   Fighter,
   KNOCKDOWN_DURATION_FRAMES,
   SUBSTITUTE_COOLDOWN_FRAMES,
+  SUBSTITUTE_INVULN_FRAMES,
   WAKEUP_INVULN_FRAMES,
 } from './Fighter';
 import {
@@ -30,7 +31,7 @@ export interface DecoyEffect {
   y: number;
   age: number;
   maxAge: number;
-  kind: 'wood_log' | 'grey_plush';
+  kind: 'wood_log' | 'grey_plush' | 'canele_plate';
 }
 
 export interface BattleConfig {
@@ -200,7 +201,12 @@ export class BattleSimulation {
         y: oldY,
         age: 0,
         maxAge: 42,
-        kind: f.def.id === 'scholar_puppeteer' ? 'grey_plush' : 'wood_log',
+        kind:
+          f.def.id === 'scholar_puppeteer'
+            ? 'grey_plush'
+            : f.def.id === 'canele_duelist'
+            ? 'canele_plate'
+            : 'wood_log',
       });
 
       const appearX = enemy.pos.x - enemy.facing * 128;
@@ -215,7 +221,10 @@ export class BattleSimulation {
       f.state = 'substitute';
       f.stateFrame = 0;
       f.currentAction = null;
-      f.invulnFrames = 24;
+      f.invulnFrames = Math.max(f.invulnFrames, SUBSTITUTE_INVULN_FRAMES);
+      f.hitShakeFrames = 0;
+      f.flashWhiteFrames = 0;
+      f.unsubstitutableFrames = 0;
       f.resetProtection();
 
       sound.playSubstitute();
@@ -229,7 +238,7 @@ export class BattleSimulation {
       });
       this.events.emit('callout', {
         text: '替身之术!',
-        subtext: '15.0s COOLDOWN',
+        subtext: `${(SUBSTITUTE_INVULN_FRAMES / 60).toFixed(1)}s 无敌 · 15.0s CD`,
         accent: 'cyan',
         slot,
       });
@@ -354,11 +363,11 @@ export class BattleSimulation {
           this.executeSecretScrollEffect(self);
         }
 
-        // Spawn Projectiles (including 米老鼠's 鬼叫!)
+        // Spawn Projectiles (including 米老鼠's 鬼叫 & 凛凛's 银盘/可露丽爆弹!)
         if (act.spawns) {
           for (const sp of act.spawns) {
             if (sp.spawnFrame === self.stateFrame) {
-              const castGroup = this.nextProjectileCastGroup++;
+              const castGroup = self.currentActionCastId;
               const spawned = spawnProjectilesForSpec(
                 self.slot,
                 castGroup,
@@ -376,6 +385,26 @@ export class BattleSimulation {
                   accent: 'pink',
                   slot: self.slot,
                 });
+              } else if (sp.kind === 'silver_saucer') {
+                sound.playSilverSlash();
+              } else if (sp.kind === 'canele_bomb') {
+                sound.playFlashStep();
+                this.events.emit('callout', {
+                  text: '焦糖瞬步!',
+                  subtext: 'CANELÉ FLASH TRAP',
+                  accent: 'amber',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'drill_burrow') {
+                sound.playDrillRev(false);
+                this.events.emit('callout', {
+                  text: '嘘——钻地袭!',
+                  subtext: 'SUBTERRANEAN DRILL',
+                  accent: 'amber',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'giga_drill_beam') {
+                sound.playDrillRev(true);
               } else {
                 sound.playWhoosh();
               }
@@ -498,7 +527,8 @@ export class BattleSimulation {
     if (self.skill1Cooldown === 0 && this.input.consumeBuffered(slot, 'skill1')) {
       faceSmart();
       if (self.startAction('skill1')) {
-        sound.playWhoosh();
+        if (self.def.id === 'drill_breaker') sound.playDrillRev(false);
+        else sound.playWhoosh();
         return true;
       }
     }
@@ -658,6 +688,7 @@ export class BattleSimulation {
     const [a, b] = this.fighters;
     if (a.pos.z > 40 || b.pos.z > 40) return;
     if (a.state === 'substitute' || b.state === 'substitute') return;
+    if (a.invulnFrames > 0 || b.invulnFrames > 0) return;
     if (Math.abs(a.pos.y - b.pos.y) > 28) return;
 
     const minDistX = 58;
@@ -725,14 +756,18 @@ export class BattleSimulation {
         attacker.hitRegistry.set(idx, attacker.stateFrame);
 
         if (act.grantsChakraDotOnHit && !attacker.actionGrantedDot) {
+          const groupKey = `${attacker.slot}:${attacker.currentActionCastId}`;
           attacker.actionGrantedDot = true;
-          if (attacker.addChakraDots(1)) {
-            sound.playChakraGain();
-            this.events.emit('chakra_gain', {
-              slot: attacker.slot,
-              dots: attacker.chakraDots,
-              reason: 'skill_hit',
-            });
+          if (!this.grantedProjectileCastGroups.has(groupKey)) {
+            this.grantedProjectileCastGroups.add(groupKey);
+            if (attacker.addChakraDots(1)) {
+              sound.playChakraGain();
+              this.events.emit('chakra_gain', {
+                slot: attacker.slot,
+                dots: attacker.chakraDots,
+                reason: 'skill_hit',
+              });
+            }
           }
         }
 
@@ -748,12 +783,17 @@ export class BattleSimulation {
       const stillActive = tickProjectile(p);
       if (!stillActive) continue;
 
+      if (p.kind === 'canele_bomb' && p.age === p.activeStartAge) {
+        sound.playCaramelPop();
+      }
+
       const attacker = this.fighters[p.ownerSlot];
       const defender = this.fighters[p.ownerSlot === 0 ? 1 : 0];
       let consumed = false;
 
       if (
         !this.roundOver &&
+        p.age >= (p.activeStartAge ?? 0) &&
         defender.invulnFrames === 0 &&
         defender.state !== 'wakeup' &&
         defender.state !== 'ko' &&
@@ -778,12 +818,14 @@ export class BattleSimulation {
             }
           }
 
-          // For omni-directional Ghost Screech, push enemy away from scream epicenter!
+          // Omni-directional blasts push away from epicenter; returning silver saucer pulls enemy back in!
           const pushDir: 1 | -1 =
-            p.kind === 'ghost_screech'
+            p.kind === 'ghost_screech' || p.kind === 'canele_bomb'
               ? defender.pos.x >= p.pos.x
                 ? 1
                 : -1
+              : p.kind === 'silver_saucer' && p.age >= 25
+              ? (-p.facing as 1 | -1)
               : p.facing;
 
           this.applyHit(

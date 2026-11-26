@@ -145,6 +145,11 @@ body {
   box-shadow: 0 0 22px var(--acid-yellow), 5px 5px 0 var(--ink-black);
 }
 
+.portrait-frame.invuln-cyan {
+  border-color: var(--cyber-cyan);
+  box-shadow: 0 0 22px var(--cyber-cyan), 5px 5px 0 var(--ink-black);
+}
+
 @keyframes pulseAlert {
   from { filter: brightness(1); }
   to { filter: brightness(1.35); }
@@ -178,6 +183,12 @@ body {
 .portrait-frame.armor-gold .status-pill-tag {
   display: block;
   background: var(--acid-yellow);
+  color: #000;
+}
+
+.portrait-frame.invuln-cyan .status-pill-tag {
+  display: block;
+  background: var(--cyber-cyan);
   color: #000;
 }
 
