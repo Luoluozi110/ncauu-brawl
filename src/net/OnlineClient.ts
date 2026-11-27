@@ -54,16 +54,31 @@ export function resolveDefaultWsUrl(): string {
   if (queryUrl && /^wss?:\/\//i.test(queryUrl)) {
     return queryUrl;
   }
+
+  // The page may be mounted under a sub-path (e.g. /ncauu/ behind a reverse
+  // proxy). WebSocket then lives at <dir>/ws on the same origin.
+  const pageDir = window.location.pathname.endsWith('/')
+    ? window.location.pathname
+    : window.location.pathname.replace(/[^/]*$/, '');
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const sameOriginUrl = `${proto}//${window.location.host}${pageDir}ws`;
+
   try {
     const saved = window.localStorage.getItem(STORAGE_SERVER_URL_KEY);
     if (saved && /^wss?:\/\//i.test(saved)) {
-      return saved;
+      // A local-dev loopback address cached in storage must not hijack a
+      // deployed page; only honour it when we are actually served from loopback.
+      const savedIsLoopback = /^wss?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/)/i.test(saved);
+      const pageIsLoopback = /^(127\.0\.0\.1|localhost|\[::1\])$/i.test(window.location.hostname);
+      if (!savedIsLoopback || pageIsLoopback) {
+        return saved;
+      }
     }
   } catch {
     // Ignore restricted storage
   }
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/ws`;
+
+  return sameOriginUrl;
 }
 
 export function getInviteRoomFromUrl(): string | null {

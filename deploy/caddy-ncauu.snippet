@@ -1,0 +1,29 @@
+# NCAUU Brawl —— Caddy 路径路由片段（挂在现有 :80 站点里，与旧项目互不干扰）
+#
+# 放置位置：/etc/caddy/Caddyfile 的站点块内，`root * /var/www/wenxin` 之后、
+# 第一个 `handle` 之前。完整块示例：
+#
+# :80 {
+#     root * /var/www/wenxin
+#
+#     # --- NCAUU Brawl 联机（路径隔离，不改动 wenxin 的 /ws 与静态规则）---
+#     redir /ncauu /ncauu/ 308
+#     handle_path /ncauu/* {
+#         reverse_proxy 127.0.0.1:8788
+#     }
+#     # --- 以上为 NCAUU 新增 ---
+#
+#     handle /ws* { reverse_proxy 127.0.0.1:8787 }
+#     ...
+# }
+#
+# 说明：
+# - handle_path 会剥离 /ncauu 前缀，因此 /ncauu/ws -> 后端 /ws、/ncauu/health -> 后端 /health
+# - 前端 index.html 使用相对路径（base './'），挂在 /ncauu/ 下资源仍能正确解析
+# - 生效方式：caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+# - 回滚：恢复备份文件后 reload 即可，不重启、不影响旧站连接
+
+redir /ncauu /ncauu/ 308
+handle_path /ncauu/* {
+	reverse_proxy 127.0.0.1:8788
+}

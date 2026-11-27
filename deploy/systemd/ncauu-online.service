@@ -1,0 +1,19 @@
+[Unit]
+Description=NCAUU Brawl online relay (WebSocket room server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ncauu-online
+ExecStart=/usr/bin/node /home/ubuntu/ncauu-online/server-dist/index.mjs
+Environment=PORT=8788
+Environment=HOST=127.0.0.1
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

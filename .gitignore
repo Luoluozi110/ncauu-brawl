@@ -1,5 +1,7 @@
 node_modules/
 dist/
+server-dist/
+.deploy/
 *.zip
 .workbuddy/
 .wbapp_*.genie
