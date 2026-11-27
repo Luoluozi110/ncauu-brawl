@@ -40,6 +40,11 @@ interface FloatingDamage {
 
 const SCREECH_WORDS = ['啊啊啊啊!!', '鬼叫警告!!', '破音!!', 'WAAAAGH!!'];
 const FEAST_WORDS = ['千刃盛宴!!', '下午茶时间!!', '甜度满分!!', '优雅退场!!'];
+const GUNDAM_WORDS = ['七言绝句!!', '六方炮阵!!', '一指破天!!', '高达出击!!'];
+const METRO_WORDS = ['早高峰冲刺!!', '二号线别挤!!', '准点打卡!!', '陆家嘴见!!'];
+const TAROT_WORDS = ['逆位审判!!', '命运已定!!', '冷锋降临!!', '星月终局!!'];
+const SHAWSHANK_WORDS = ['自由了!!', '肖申克飞天!!', '希望永存!!', '救赎降临!!'];
+const ARCANA_ROMANS = ['0', 'X', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
 
 function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
   return {
@@ -141,7 +146,7 @@ export class BattleRenderer {
         y: ev.y,
         z: ev.z + 25,
         text: `-${ev.damage}`,
-        color: ev.isUltimate ? '#FFE600' : ev.isCounter ? '#FF2442' : '#FFFFFF',
+        color: ev.isUltimate ? '#FFE600' : ev.defenderSlot === 1 ? '#FF2442' : '#FFFFFF',
         age: 0,
         maxAge: 32,
       });
@@ -188,6 +193,120 @@ export class BattleRenderer {
     sim.events.on('callout', (ev) => {
       if (ev.text.includes('鬼叫')) {
         this.camera.triggerShake(26, 9);
+      }
+    });
+
+    sim.events.on('heal', (ev) => {
+      if (ev.isRevive) {
+        this.camera.triggerShake(14, 9);
+      }
+      const count = ev.isRevive ? 22 : 12;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2;
+        const spd = 2.8 + Math.random() * 5.2;
+        this.particles.push({
+          x: ev.x + (Math.random() - 0.5) * 40,
+          y: ev.y,
+          z: ev.z * 0.6,
+          vx: Math.cos(ang) * spd,
+          vy: (Math.random() - 0.5) * 1.5,
+          vz: 2.5 + Math.random() * 4.5,
+          size: 5 + Math.random() * 5,
+          color: ev.isRevive ? (i % 2 === 0 ? '#E8FF00' : '#2DD4BF') : i % 2 === 0 ? '#2DD4BF' : '#FFFFFF',
+          age: 0,
+          maxAge: 22,
+          kind: 'spark',
+        });
+      }
+      this.dmgPopups.push({
+        x: ev.x,
+        y: ev.y,
+        z: ev.z + 24,
+        text: ev.isRevive ? `老不死 +${ev.amount}!` : `+${ev.amount} HP`,
+        color: ev.isRevive ? '#E8FF00' : '#2DD4BF',
+        age: 0,
+        maxAge: 42,
+      });
+    });
+
+    sim.events.on('knockdown', (ev) => {
+      if (ev.kind === 'hard') {
+        this.camera.triggerShake(6, 5.5);
+      } else {
+        this.camera.triggerShake(3, 3.0);
+      }
+
+      const dustCount = ev.kind === 'hard' ? 12 : 7;
+      for (let i = 0; i < dustCount; i++) {
+        const side = i % 2 === 0 ? 1 : -1;
+        this.particles.push({
+          x: ev.x + (Math.random() - 0.5) * 44,
+          y: ev.y + (Math.random() - 0.5) * 14,
+          z: 4,
+          vx: side * (2.6 + Math.random() * 4.8),
+          vy: (Math.random() - 0.5) * 1.6,
+          vz: 1.4 + Math.random() * 2.4,
+          size: (ev.kind === 'hard' ? 13 : 9) + Math.random() * 8,
+          color: ev.isProtected ? 'rgba(0, 240, 255, 0.72)' : 'rgba(226, 232, 240, 0.78)',
+          age: 0,
+          maxAge: 18 + Math.floor(Math.random() * 6),
+          kind: 'dust',
+        });
+      }
+
+      if (ev.isProtected) {
+        for (let i = 0; i < 14; i++) {
+          const ang = (i / 14) * Math.PI * 2;
+          const spd = 2.8 + Math.random() * 4.5;
+          this.particles.push({
+            x: ev.x + Math.cos(ang) * 28,
+            y: ev.y,
+            z: 18,
+            vx: Math.cos(ang) * spd,
+            vy: (Math.random() - 0.5) * 1.4,
+            vz: 2.2 + Math.random() * 3.8,
+            size: 5 + Math.random() * 5,
+            color: i % 2 === 0 ? '#00F0FF' : '#FFFFFF',
+            age: 0,
+            maxAge: 18,
+            kind: 'spark',
+          });
+        }
+      }
+    });
+
+    sim.events.on('quick_wakeup', (ev) => {
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const spd = 2.6 + Math.random() * 4.4;
+        this.particles.push({
+          x: ev.x,
+          y: ev.y,
+          z: 24,
+          vx: Math.cos(ang) * spd - ev.dirX * 3.2,
+          vy: (Math.random() - 0.5) * 1.6 - ev.dirY * 1.4,
+          vz: 2.0 + Math.random() * 3.6,
+          size: 5 + Math.random() * 5,
+          color: i % 2 === 0 ? '#00F0FF' : '#E8FF00',
+          age: 0,
+          maxAge: 15,
+          kind: 'spark',
+        });
+      }
+      for (let i = 0; i < 6; i++) {
+        this.particles.push({
+          x: ev.x - ev.dirX * 16 + (Math.random() - 0.5) * 24,
+          y: ev.y,
+          z: 4,
+          vx: -ev.dirX * (2.5 + Math.random() * 3.0) + (Math.random() - 0.5) * 2.2,
+          vy: (Math.random() - 0.5) * 1.2,
+          vz: 1.0 + Math.random() * 1.5,
+          size: 11 + Math.random() * 7,
+          color: 'rgba(226, 232, 240, 0.78)',
+          age: 0,
+          maxAge: 16,
+          kind: 'dust',
+        });
       }
     });
   }
@@ -254,6 +373,191 @@ export class BattleRenderer {
             kind: 'spark',
           });
         }
+      } else if (p.kind === 'hexa_funnels' && p.age === p.activeStartAge) {
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2;
+          this.particles.push({
+            x: p.pos.x,
+            y: p.pos.y,
+            z: p.pos.z + 40,
+            vx: Math.cos(ang) * 5.2,
+            vy: (Math.random() - 0.5) * 1.4,
+            vz: Math.sin(ang) * 4.2 + 1.5,
+            size: 5 + Math.random() * 4,
+            color: i % 2 === 0 ? '#FF3B30' : '#38BDF8',
+            age: 0,
+            maxAge: 14,
+            kind: 'spark',
+          });
+        }
+      } else if (p.kind === 'visor_beam' && p.age === 1) {
+        this.camera.triggerShake(8, 6);
+        for (let i = 0; i < 12; i++) {
+          this.particles.push({
+            x: p.pos.x + (Math.random() - 0.5) * 240,
+            y: p.pos.y + (Math.random() - 0.5) * 36,
+            z: 45 + Math.random() * 50,
+            vx: p.facing * (4 + Math.random() * 8),
+            vy: (Math.random() - 0.5) * 2.4,
+            vz: (Math.random() - 0.3) * 5,
+            size: 4 + Math.random() * 5,
+            color: i % 3 === 0 ? '#FFFFFF' : i % 2 === 0 ? '#FF3B30' : '#38BDF8',
+            age: 0,
+            maxAge: 14,
+            kind: 'spark',
+          });
+        }
+      } else if (p.kind === 'qiyan_gundam_cannon' && p.age % 3 === 0) {
+        for (let i = 0; i < 4; i++) {
+          this.particles.push({
+            x: p.pos.x + (Math.random() - 0.5) * 420,
+            y: p.pos.y + (Math.random() - 0.5) * 70,
+            z: 20 + Math.random() * 135,
+            vx: p.facing * (6 + Math.random() * 7),
+            vy: (Math.random() - 0.5) * 2,
+            vz: (Math.random() - 0.4) * 5,
+            size: 5 + Math.random() * 5,
+            color: i === 0 ? '#FFFFFF' : i === 1 ? '#FF3B30' : i === 2 ? '#38BDF8' : '#111827',
+            age: 0,
+            maxAge: 14,
+            kind: 'spark',
+          });
+        }
+      } else if (p.kind === 'rolling_suitcase' && p.age % 3 === 0) {
+        this.particles.push({
+          x: p.pos.x - p.facing * 26,
+          y: p.pos.y,
+          z: 8,
+          vx: -p.facing * (2.5 + Math.random() * 3.5),
+          vy: (Math.random() - 0.5) * 1.4,
+          vz: 2.2 + Math.random() * 3.2,
+          size: 4 + Math.random() * 4,
+          color: p.age % 6 === 0 ? '#FB923C' : '#2DD4BF',
+          age: 0,
+          maxAge: 14,
+          kind: 'spark',
+        });
+      } else if (p.kind === 'metro_rush_train' && p.age % 3 === 0) {
+        for (let i = 0; i < 3; i++) {
+          this.particles.push({
+            x: p.pos.x + (Math.random() - 0.5) * 460,
+            y: p.pos.y + (Math.random() - 0.5) * 70,
+            z: 10 + Math.random() * 90,
+            vx: -p.facing * (7 + Math.random() * 6),
+            vy: (Math.random() - 0.5) * 2,
+            vz: 1.5 + Math.random() * 4,
+            size: 4 + Math.random() * 5,
+            color: i === 0 ? '#2DD4BF' : i === 1 ? '#FB923C' : '#FFFFFF',
+            age: 0,
+            maxAge: 14,
+            kind: 'spark',
+          });
+        }
+      } else if (p.kind === 'tarot_tower' && p.age === p.activeStartAge) {
+        this.camera.triggerShake(11, 8);
+        for (let i = 0; i < 18; i++) {
+          const ang = (i / 18) * Math.PI * 2;
+          const spd = 4 + Math.random() * 8;
+          this.particles.push({
+            x: p.pos.x,
+            y: p.pos.y,
+            z: 30 + Math.random() * 80,
+            vx: Math.cos(ang) * spd,
+            vy: (Math.random() - 0.5) * 2.2,
+            vz: Math.sin(ang) * spd + 3,
+            size: 5 + Math.random() * 6,
+            color: i % 3 === 0 ? '#FFFFFF' : i % 2 === 0 ? '#FDE047' : '#C084FC',
+            age: 0,
+            maxAge: 18,
+            kind: 'spark',
+          });
+        }
+      } else if (p.kind === 'tarot_wheel' && p.age % 3 === 0) {
+        this.particles.push({
+          x: p.pos.x + (Math.random() - 0.5) * 60,
+          y: p.pos.y,
+          z: 35 + Math.random() * 65,
+          vx: -p.facing * (2 + Math.random() * 4),
+          vy: (Math.random() - 0.5) * 1.6,
+          vz: 1.8 + Math.random() * 3.5,
+          size: 4 + Math.random() * 4,
+          color: p.age % 6 === 0 ? '#FDE047' : '#C084FC',
+          age: 0,
+          maxAge: 15,
+          kind: 'spark',
+        });
+      } else if (p.kind === 'tarot_judgment' && p.age % 3 === 0) {
+        for (let i = 0; i < 4; i++) {
+          this.particles.push({
+            x: p.pos.x + (Math.random() - 0.5) * 480,
+            y: p.pos.y + (Math.random() - 0.5) * 80,
+            z: 20 + Math.random() * 145,
+            vx: (Math.random() - 0.5) * 5,
+            vy: (Math.random() - 0.5) * 1.8,
+            vz: 2 + Math.random() * 5,
+            size: 4 + Math.random() * 5,
+            color: i === 0 ? '#FFFFFF' : i === 1 ? '#FDE047' : i === 2 ? '#C084FC' : '#38BDF8',
+            age: 0,
+            maxAge: 16,
+            kind: 'spark',
+          });
+        }
+      } else if (p.kind === 'navel_orange_volley' && p.pos.z <= 2 && p.age > 3) {
+        // Fresh citrus juice splash on every Navel Orange bounce!
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI;
+          this.particles.push({
+            x: p.pos.x,
+            y: p.pos.y,
+            z: 10,
+            vx: Math.cos(ang) * (3 + Math.random() * 4.5),
+            vy: (Math.random() - 0.5) * 2,
+            vz: 3.5 + Math.random() * 5,
+            size: 4 + Math.random() * 4,
+            color: i % 2 === 0 ? '#FF7A00' : '#FDE047',
+            age: 0,
+            maxAge: 15,
+            kind: 'spark',
+          });
+        }
+      } else if (p.kind === 'shawshank_redemption') {
+        if (p.age === 38) {
+          // Massive freedom landing earthquake + radial rain/gold crater burst!
+          this.camera.triggerShake(18, 12);
+          for (let i = 0; i < 24; i++) {
+            const ang = (i / 24) * Math.PI * 2;
+            const spd = 6 + Math.random() * 11;
+            this.particles.push({
+              x: p.pos.x,
+              y: p.pos.y,
+              z: 18,
+              vx: Math.cos(ang) * spd,
+              vy: (Math.random() - 0.5) * 3.2,
+              vz: 4.5 + Math.random() * 8.5,
+              size: 6 + Math.random() * 6,
+              color: i % 3 === 0 ? '#FFFFFF' : i % 2 === 0 ? '#FDE047' : '#38BDF8',
+              age: 0,
+              maxAge: 22,
+              kind: 'spark',
+            });
+          }
+        } else if (p.age % 2 === 0) {
+          for (let i = 0; i < 3; i++) {
+            this.particles.push({
+              x: p.pos.x + (Math.random() - 0.5) * 460,
+              y: p.pos.y + (Math.random() - 0.5) * 90,
+              z: 140 + Math.random() * 160,
+              vx: -2.4,
+              vy: 0,
+              vz: -12,
+              size: 4,
+              color: i === 0 ? '#FFFFFF' : '#38BDF8',
+              age: 0,
+              maxAge: 14,
+              kind: 'spark',
+            });
+          }
+        }
       }
     }
 
@@ -309,9 +613,10 @@ export class BattleRenderer {
 
     for (const f of sim.fighters) {
       const interpPos = lerpVec3(f.prevPos, f.pos, alpha);
+      const showQuickPrompt = f.slot === 0 || sim.mode === 'pvp';
       drawList.push({
         sortY: interpPos.y,
-        draw: () => this.drawFighter(ctx, f, interpPos, camX, camY),
+        draw: () => this.drawFighter(ctx, f, interpPos, camX, camY, showQuickPrompt),
       });
     }
 
@@ -431,7 +736,8 @@ export class BattleRenderer {
     f: Fighter,
     renderPos: Vec3,
     camX: number,
-    camY: number
+    camY: number,
+    showQuickPrompt = false
   ): void {
     const loaded = this.assets.getFighter(f.def.id);
     const drawW = 480 * 0.78;
@@ -545,6 +851,63 @@ export class BattleRenderer {
       ctx.arc(proj.sx, proj.sy - 95, 115 * proj.depthScale, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // Heavenly Shawshank Redemption sky spotlight beaming onto 小梅 during his Ultimate flight!
+    if (
+      f.def.id === 'shawshank_citrus' &&
+      f.state === 'action' &&
+      f.currentAction?.id === 'ultimate' &&
+      f.stateFrame >= 6
+    ) {
+      const beamGrad = ctx.createLinearGradient(proj.sx, 0, proj.sx, proj.groundSy + 10);
+      beamGrad.addColorStop(0, 'rgba(253, 224, 71, 0.58)');
+      beamGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.34)');
+      beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0.12)');
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 56, 0);
+      ctx.lineTo(proj.sx + 56, 0);
+      ctx.lineTo(proj.sx + 140, proj.groundSy + 12);
+      ctx.lineTo(proj.sx - 140, proj.groundSy + 12);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Crisp Cyan Protective Dome while lying down with 倒地保护!
+    if (f.state === 'knockdown' && f.knockdownProtected) {
+      const pulse = 1 + Math.sin(f.stateFrame * 0.55) * 0.06;
+      const rx = 86 * proj.depthScale * pulse;
+      const ry = 66 * proj.depthScale * pulse;
+      const domeGrad = ctx.createRadialGradient(
+        proj.sx,
+        proj.groundSy - 18,
+        12,
+        proj.sx,
+        proj.groundSy - 18,
+        rx
+      );
+      domeGrad.addColorStop(0, 'rgba(224, 251, 255, 0.42)');
+      domeGrad.addColorStop(0.7, 'rgba(0, 240, 255, 0.24)');
+      domeGrad.addColorStop(1, 'rgba(0, 240, 255, 0)');
+      ctx.fillStyle = domeGrad;
+      ctx.beginPath();
+      ctx.ellipse(proj.sx, proj.groundSy - 10, rx, ry, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.92)';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(proj.sx, proj.groundSy - 8, rx * 0.92, ry * 0.88, 0, Math.PI, Math.PI * 2);
+      ctx.stroke();
+    } else if (f.state === 'knockdown' && f.canQuickWakeup()) {
+      // Subtle pulsing tech-ring around ground shadow indicating Quick Wakeup is ready!
+      const ringR = (66 + Math.sin(f.stateFrame * 0.5) * 6) * proj.depthScale;
+      ctx.strokeStyle = 'rgba(232, 255, 0, 0.82)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(proj.sx, proj.groundSy - 4, ringR, 21 * proj.depthScale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
 
     // 2. Character Sprite with Disney 12-Principles Procedural Juice
@@ -559,8 +922,8 @@ export class BattleRenderer {
       f.state === 'action' &&
       f.currentAction?.id === 'skill2' &&
       f.def.id === 'balloon_brawler' &&
-      f.stateFrame >= 4 &&
-      f.stateFrame <= 24
+      f.stateFrame >= 10 &&
+      f.stateFrame <= 32
     ) {
       vibX = (Math.random() - 0.5) * 9;
       vibY = (Math.random() - 0.5) * 6;
@@ -592,6 +955,37 @@ export class BattleRenderer {
       }
     } else if (f.state === 'launched') {
       tiltRad = Math.max(-0.45, Math.min(0.45, -f.vel.z * 0.035));
+    } else if (f.state === 'knockdown') {
+      // Tactile floor-impact squash settling smoothly on frames 0..5
+      if (f.stateFrame <= 5) {
+        const bounce = 1 - f.stateFrame / 5;
+        const amp = f.knockdownKind === 'hard' ? 0.16 : 0.1;
+        squashX = 1 + bounce * amp;
+        squashY = 1 - bounce * amp;
+      }
+    } else if (f.state === 'wakeup') {
+      if (f.wakeupKind === 'quick') {
+        const hasDir = f.quickWakeupDir.x !== 0 || f.quickWakeupDir.y !== 0;
+        if (hasDir) {
+          const t = Math.min(1, f.stateFrame / 10);
+          const s = Math.sin(t * Math.PI);
+          const rollSign = f.quickWakeupDir.x * f.facing >= 0 ? 1 : -1;
+          hopOffsetY = -s * 18;
+          squashX = 1 + s * 0.14;
+          squashY = 1 - s * 0.16;
+          tiltRad = rollSign * s * 0.55;
+        } else {
+          const t = Math.min(1, f.stateFrame / 8);
+          const s = Math.sin(t * Math.PI);
+          hopOffsetY = -s * 26;
+          squashX = 1 - s * 0.1;
+          squashY = 1 + s * 0.12;
+        }
+      } else {
+        const t = Math.min(1, f.stateFrame / 11);
+        squashX = 1.12 - t * 0.12;
+        squashY = 0.84 + t * 0.16;
+      }
     }
 
     ctx.translate(proj.sx + vibX, proj.sy + vibY + hopOffsetY);
@@ -654,7 +1048,62 @@ export class BattleRenderer {
       ctx.restore();
     }
 
+    // Blazing Gundam V-fin visor flare for 七言六方 on Visor Beam / Ultimate!
+    if (
+      f.def.id === 'qiyan_mecha' &&
+      f.state === 'action' &&
+      ((f.currentAction?.id === 'skill2' && f.stateFrame >= 1 && f.stateFrame <= 14) ||
+        (f.currentAction?.id === 'ultimate' && f.stateFrame <= 20))
+    ) {
+      const flare = 1 - Math.abs(f.stateFrame - 6) / 10;
+      const w = 26 + Math.max(0, flare) * 34;
+      ctx.save();
+      ctx.translate(18, -162);
+      ctx.fillStyle = '#FF3B30';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w * 0.65, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(-4, -10, 5 + Math.max(0, flare) * 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.restore();
+
+    // Compact in-world Quick Wakeup prompt badge above downed human fighter when tech window is open!
+    if (showQuickPrompt && f.state === 'knockdown' && f.canQuickWakeup()) {
+      const bob = Math.sin(f.stateFrame * 0.55) * 3.5;
+      const bx = proj.sx;
+      const by = proj.groundSy - 102 + bob;
+      const label = f.knockdownProtected
+        ? '⚡倒地保护 · 快速起身'
+        : f.slot === 0
+        ? '⚡快速起身 [J]'
+        : '⚡快速起身 [M/1]';
+      ctx.save();
+      ctx.font = '900 13px "PingFang SC", "Microsoft YaHei", sans-serif';
+      const tw = ctx.measureText(label).width;
+      const pw = tw + 18;
+      const ph = 24;
+      ctx.fillStyle = f.knockdownProtected ? '#00F0FF' : '#E8FF00';
+      ctx.strokeStyle = '#090A0F';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(bx - pw * 0.5, by - ph * 0.5, pw, ph, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#090A0F';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx, by + 1);
+      ctx.restore();
+    }
   }
 
   private drawActionSlashVFX(
@@ -692,6 +1141,79 @@ export class BattleRenderer {
       ctx.beginPath();
       ctx.arc(32, -84, 92, -0.72, 0.56);
       ctx.stroke();
+    } else if (tag === 'slash_crimson') {
+      // Bold ink-wash black brush sweep + Gundam crimson beam-saber + sky-blue edge
+      ctx.strokeStyle = '#090A0F';
+      ctx.lineWidth = 18;
+      ctx.beginPath();
+      ctx.arc(30, -84, 94, -0.92, 0.82);
+      ctx.stroke();
+      ctx.strokeStyle = '#FF3B30';
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.arc(30, -84, 90, -0.86, 0.76);
+      ctx.stroke();
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(22, -78, 76, -0.7, 0.88);
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(30, -84, 90, -0.68, 0.6);
+      ctx.stroke();
+    } else if (tag === 'slash_teal') {
+      // Shanghai metro-mint + sunset coral commuter arc
+      ctx.strokeStyle = '#2DD4BF';
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(30, -82, 88, -0.88, 0.78);
+      ctx.stroke();
+      ctx.strokeStyle = '#FB923C';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(22, -76, 74, -0.72, 0.92);
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(30, -82, 88, -0.65, 0.55);
+      ctx.stroke();
+    } else if (tag === 'slash_violet') {
+      // Mystic Tarot royal-violet + starlight-gold + frost-blue razor card arc
+      ctx.strokeStyle = '#C084FC';
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(32, -84, 92, -0.92, 0.78);
+      ctx.stroke();
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(24, -76, 76, -0.75, 0.92);
+      ctx.stroke();
+      ctx.strokeStyle = '#FDE047';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(32, -84, 92, -0.68, 0.58);
+      ctx.stroke();
+    } else if (tag === 'slash_orange') {
+      // Vibrant Navel Orange + golden yellow + plum-violet citrus slash arc
+      ctx.strokeStyle = '#FF7A00';
+      ctx.lineWidth = 13;
+      ctx.beginPath();
+      ctx.arc(30, -84, 90, -0.9, 0.78);
+      ctx.stroke();
+      ctx.strokeStyle = '#9333EA';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(22, -78, 76, -0.74, 0.92);
+      ctx.stroke();
+      ctx.strokeStyle = '#FDE047';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(30, -84, 90, -0.66, 0.56);
+      ctx.stroke();
     } else if (tag === 'balloon_slam') {
       ctx.strokeStyle = '#FFE600';
       ctx.lineWidth = 8;
@@ -713,7 +1235,14 @@ export class BattleRenderer {
     y: number,
     age: number,
     maxAge: number,
-    kind: 'wood_log' | 'grey_plush' | 'canele_plate',
+    kind:
+      | 'wood_log'
+      | 'grey_plush'
+      | 'canele_plate'
+      | 'hexa_cube'
+      | 'coffee_badge'
+      | 'tarot_card'
+      | 'navel_orange',
     camX: number,
     camY: number
   ): void {
@@ -763,6 +1292,107 @@ export class BattleRenderer {
       ctx.ellipse(0, -58, 9, 6, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    } else if (kind === 'hexa_cube') {
+      // 七言六方's spinning holographic 6-sided Mecha Cube decoy!
+      const r = 30;
+      ctx.fillStyle = '#111827';
+      ctx.strokeStyle = '#FF3B30';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 - Math.PI / 6;
+        const hx = Math.cos(a) * r;
+        const hy = -44 + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner 3D cube Y-wireframe in glowing electric blue
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 2.5;
+      for (let i = 0; i < 3; i++) {
+        const a = (i * 2 * Math.PI) / 3 - Math.PI / 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -44);
+        ctx.lineTo(Math.cos(a) * r, -44 + Math.sin(a) * r);
+        ctx.stroke();
+      }
+    } else if (kind === 'coffee_badge') {
+      // 老不死's spinning Iced Americano cup + Shanghai office lanyard badge decoy!
+      ctx.fillStyle = '#451A03';
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-16, -64);
+      ctx.lineTo(16, -64);
+      ctx.lineTo(12, -16);
+      ctx.lineTo(-12, -16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Clear cup lid + black straw + ice cubes
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(-19, -69, 38, 7);
+      ctx.strokeRect(-19, -69, 38, 7);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(-3, -86, 6, 20);
+      ctx.fillStyle = '#2DD4BF';
+      ctx.fillRect(-9, -56, 8, 8);
+      ctx.fillRect(2, -52, 8, 8);
+
+      // Office ID badge dangling beside cup
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#1E3A8A';
+      ctx.lineWidth = 3;
+      ctx.fillRect(14, -46, 18, 24);
+      ctx.strokeRect(14, -46, 18, 24);
+    } else if (kind === 'tarot_card') {
+      // 冷锋's hovering gilded Mystic Tarot Card decoy!
+      ctx.fillStyle = '#1E1B4B';
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(-22, -74, 44, 68, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#FDE047';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(-17, -69, 34, 58);
+
+      // Golden celestial star + crescent emblem
+      ctx.fillStyle = '#FDE047';
+      ctx.beginPath();
+      ctx.arc(0, -40, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#C084FC';
+      ctx.beginPath();
+      ctx.arc(4, -42, 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (kind === 'navel_orange') {
+      // 小梅's plump glossy Navel Orange decoy!
+      ctx.fillStyle = '#FF7A00';
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -40, 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Citrus highlight + navel dimple + stem
+      ctx.fillStyle = '#FDE047';
+      ctx.beginPath();
+      ctx.ellipse(-9, -49, 8, 5, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#78350F';
+      ctx.fillRect(-3, -72, 6, 8);
+      ctx.beginPath();
+      ctx.arc(0, -18, 4, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       ctx.fillStyle = '#8B5A2B';
       ctx.strokeStyle = '#000000';
@@ -788,7 +1418,14 @@ export class BattleRenderer {
     const pt = project25D(renderPos, camX, camY);
     ctx.save();
 
-    if (p.kind !== 'ghost_screech' && p.kind !== 'canele_feast') {
+    if (
+      p.kind !== 'ghost_screech' &&
+      p.kind !== 'canele_feast' &&
+      p.kind !== 'qiyan_gundam_cannon' &&
+      p.kind !== 'metro_rush_train' &&
+      p.kind !== 'tarot_judgment' &&
+      p.kind !== 'shawshank_redemption'
+    ) {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
       ctx.beginPath();
       ctx.ellipse(pt.sx, pt.groundSy - 3, p.halfW * 0.7, 10, 0, 0, Math.PI * 2);
@@ -827,6 +1464,7 @@ export class BattleRenderer {
       }
 
       case 'pixel_star_fan': {
+        ctx.translate(0, -48);
         ctx.rotate(p.age * 0.3);
         ctx.fillStyle = p.colorPrimary;
         ctx.strokeStyle = '#000000';
@@ -1320,6 +1958,932 @@ export class BattleRenderer {
         ctx.strokeText(FEAST_WORDS[wordIdx], 0, 0);
         ctx.fillStyle = p.age % 6 < 3 ? '#FFE047' : '#FFFFFF';
         ctx.fillText(FEAST_WORDS[wordIdx], 0, 0);
+        ctx.restore();
+        break;
+      }
+
+      case 'hexa_funnels': {
+        // 七言六方 1技能：六方浮游炮阵 (3D六方机甲立方体悬停锁定 -> 收束光束突射!)
+        const launchAge = p.activeStartAge ?? 8;
+        ctx.save();
+        ctx.translate(0, -58);
+
+        if (p.age >= launchAge) {
+          // Blazing crimson-blue beam propulsion tail when firing!
+          ctx.save();
+          ctx.scale(p.facing, 1);
+          const tailGrad = ctx.createLinearGradient(-115, 0, 12, 0);
+          tailGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+          tailGrad.addColorStop(0.45, p.colorSecondary);
+          tailGrad.addColorStop(0.8, p.colorPrimary);
+          tailGrad.addColorStop(1, '#FFFFFF');
+          ctx.fillStyle = tailGrad;
+          ctx.beginPath();
+          ctx.moveTo(14, -14);
+          ctx.lineTo(-115, -3);
+          ctx.lineTo(-115, 3);
+          ctx.lineTo(14, 14);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        } else {
+          // Sci-fi lock-on hexagonal reticle pulsing during charge!
+          const charge = p.age / launchAge;
+          ctx.strokeStyle = p.colorSecondary;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, 38 - charge * 12, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Rotating armored 3D hexagonal mecha cube
+        ctx.rotate(p.age * 0.24 * p.facing);
+        const r = 24;
+        ctx.fillStyle = '#0F172A';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          const hx = Math.cos(a) * r;
+          const hy = Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(hx, hy);
+          else ctx.lineTo(hx, hy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = p.colorPrimary;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Inner isometric cube edges + glowing core
+        ctx.strokeStyle = p.colorSecondary;
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 3; i++) {
+          const a = (i * 2 * Math.PI) / 3;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(0, 0, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        break;
+      }
+
+      case 'visor_beam': {
+        // 七言六方 2技能：高达墨镜激光冲 (炽红+电光蓝双轨激光束 + 水墨边缘冲击!)
+        const progress = p.age / p.maxAge;
+        const fade = Math.max(0, 1 - Math.pow(progress, 2));
+        const h = (56 + Math.sin(p.age * 1.4) * 10) * (1 - progress * 0.35);
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.scale(p.facing, 1);
+
+        // Outer black ink-wash shock aura
+        ctx.fillStyle = 'rgba(9, 10, 15, 0.72)';
+        ctx.fillRect(-p.halfW, -82 - h * 0.65, p.halfW * 2, h * 1.3);
+
+        // Core Gundam crimson-white-blue horizontal laser
+        const grad = ctx.createLinearGradient(0, -82 - h * 0.5, 0, -82 + h * 0.5);
+        grad.addColorStop(0, '#38BDF8');
+        grad.addColorStop(0.22, '#FF3B30');
+        grad.addColorStop(0.5, '#FFFFFF');
+        grad.addColorStop(0.78, '#FF3B30');
+        grad.addColorStop(1, '#38BDF8');
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4;
+        ctx.fillRect(-p.halfW, -82 - h * 0.5, p.halfW * 2, h);
+        ctx.strokeRect(-p.halfW, -82 - h * 0.5, p.halfW * 2, h);
+
+        // Front muzzle starburst at beam origin
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(-p.halfW + 10, -82, h * 0.62, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        break;
+      }
+
+      case 'qiyan_gundam_cannon': {
+        // 七言六方 奥义：七言绝句·六方高达降临!
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.84 ? (1 - progress) / 0.16 : 1;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fade);
+
+        // 1. Giant 6-sided Mecha Hexagonal Gate ring on the ground
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3 + p.age * 0.04;
+          const gx = Math.cos(a) * p.halfW * 0.88;
+          const gy = Math.sin(a) * 62;
+          if (i === 0) ctx.moveTo(gx, gy);
+          else ctx.lineTo(gx, gy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        // 2. Colossal horizontal Gundam Crimson-Cyan-White Hyper Cannon wrapped in ink-wash black border
+        const pulse = 1 + Math.sin(p.age * 0.85) * 0.12;
+        const bh = 148 * pulse;
+        ctx.fillStyle = 'rgba(9, 10, 15, 0.82)';
+        ctx.fillRect(-p.halfW, -88 - bh * 0.62, p.halfW * 2, bh * 1.24);
+
+        const beamGrad = ctx.createLinearGradient(0, -88 - bh * 0.5, 0, -88 + bh * 0.5);
+        beamGrad.addColorStop(0, '#090A0F');
+        beamGrad.addColorStop(0.14, '#38BDF8');
+        beamGrad.addColorStop(0.32, '#FF3B30');
+        beamGrad.addColorStop(0.5, '#FFFFFF');
+        beamGrad.addColorStop(0.68, '#FF3B30');
+        beamGrad.addColorStop(0.86, '#38BDF8');
+        beamGrad.addColorStop(1, '#090A0F');
+        ctx.fillStyle = beamGrad;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 5;
+        ctx.fillRect(-p.halfW, -88 - bh * 0.5, p.halfW * 2, bh);
+        ctx.strokeRect(-p.halfW, -88 - bh * 0.5, p.halfW * 2, bh);
+
+        // 3. SIX orbiting armored hexagonal mecha cubes channeling the cannon!
+        for (let i = 0; i < 6; i++) {
+          const ang = p.age * 0.28 + (i * Math.PI) / 3;
+          const cx = -p.halfW * 0.45 + Math.cos(ang) * 145;
+          const cy = -88 + Math.sin(ang) * 98;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(ang);
+          ctx.fillStyle = '#0F172A';
+          ctx.strokeStyle = i % 2 === 0 ? '#FF3B30' : '#38BDF8';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          for (let v = 0; v < 6; v++) {
+            const va = (v * Math.PI) / 3;
+            const vx = Math.cos(va) * 24;
+            const vy = Math.sin(va) * 24;
+            if (v === 0) ctx.moveTo(vx, vy);
+            else ctx.lineTo(vx, vy);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 4. Bold comic manga Gundam-ink callout flash!
+        const wordIdx = Math.floor(p.age / 14) % GUNDAM_WORDS.length;
+        ctx.save();
+        ctx.translate(0, -186 - progress * 22);
+        ctx.rotate(Math.sin(p.age * 0.5) * 0.08);
+        ctx.font = '900 36px "Arial Black", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText(GUNDAM_WORDS[wordIdx], 0, 0);
+        ctx.fillStyle = p.age % 6 < 3 ? '#FF3B30' : '#38BDF8';
+        ctx.fillText(GUNDAM_WORDS[wordIdx], 0, 0);
+        ctx.restore();
+
+        ctx.restore();
+        break;
+      }
+
+      case 'rolling_suitcase': {
+        // 老不死 1技能：早高峰拉杆箱冲锋 (高速滚压黑金属硬壳箱 + 万向轮火花 + 速度线!)
+        ctx.save();
+        ctx.scale(p.facing, 1);
+        const bounce = Math.abs(Math.sin(p.age * 0.55)) * 5;
+        ctx.translate(0, -bounce);
+
+        // Speed trail behind suitcase
+        ctx.strokeStyle = '#2DD4BF';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(-90, -56);
+        ctx.lineTo(-28, -56);
+        ctx.stroke();
+        ctx.strokeStyle = '#FB923C';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-78, -28);
+        ctx.lineTo(-28, -28);
+        ctx.stroke();
+
+        // Tilted sleek black ribbed aluminum suitcase
+        ctx.rotate(0.14);
+        // Telescopic handle extended
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(-14, -108, 28, 30);
+
+        // Main black hard-shell body
+        ctx.fillStyle = '#18181B';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(-28, -80, 56, 70, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Metallic aluminum ribs & corner rivets
+        ctx.strokeStyle = '#52525B';
+        ctx.lineWidth = 2.5;
+        for (let rx = -16; rx <= 16; rx += 8) {
+          ctx.beginPath();
+          ctx.moveTo(rx, -74);
+          ctx.lineTo(rx, -16);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillRect(-24, -76, 8, 8);
+        ctx.fillRect(16, -76, 8, 8);
+
+        // Spinning caster wheels
+        ctx.fillStyle = '#FB923C';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(-18, -6, 7, 0, Math.PI * 2);
+        ctx.arc(18, -6, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        break;
+      }
+
+      case 'coffee_splash': {
+        // 老不死 2技能：冰美式续命爆 (双环咖啡因震荡波 + 飞溅大冰块 + 早八清醒漫画特效!)
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.7 ? Math.max(0, (1 - progress) / 0.3) : 1;
+        ctx.save();
+        ctx.globalAlpha = fade;
+
+        // Twin expanding ground wide-Y mint & coral shockwave rings
+        ctx.strokeStyle = '#2DD4BF';
+        ctx.lineWidth = 8 * (1 - progress * 0.45);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * (0.35 + progress * 0.65), 58 * (0.35 + progress * 0.65), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FB923C';
+        ctx.lineWidth = 5 * (1 - progress * 0.45);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * (0.2 + progress * 0.52), 42 * (0.2 + progress * 0.52), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Expanding dark-roast espresso + neon-mint shockwave halo
+        const r = 56 + progress * (p.halfW * 0.9);
+        const grad = ctx.createRadialGradient(0, -72, 12, 0, -72, r);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+        grad.addColorStop(0.35, 'rgba(45, 212, 191, 0.82)');
+        grad.addColorStop(0.7, 'rgba(120, 53, 15, 0.68)');
+        grad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, -72, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 8 crisp rotating ice cubes exploding outward!
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI * 2 + progress * 0.95;
+          const dist = 42 + progress * 124;
+          const ix = Math.cos(ang) * dist;
+          const iy = -76 + Math.sin(ang) * dist * 0.68;
+          ctx.save();
+          ctx.translate(ix, iy);
+          ctx.rotate(ang + p.age * 0.25);
+          ctx.fillStyle = i % 2 === 0 ? '#E0F2FE' : '#2DD4BF';
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 3.5;
+          ctx.fillRect(-12, -12, 24, 24);
+          ctx.strokeRect(-12, -12, 24, 24);
+          ctx.restore();
+        }
+
+        // Bold manga caffeine splash word
+        ctx.save();
+        ctx.translate(0, -148 - progress * 28);
+        ctx.font = '900 28px "Arial Black", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText('早八清醒!!', 0, 0);
+        ctx.fillStyle = p.age % 6 < 3 ? '#2DD4BF' : '#FB923C';
+        ctx.fillText('早八清醒!!', 0, 0);
+        ctx.restore();
+        ctx.restore();
+        break;
+      }
+
+      case 'metro_rush_train': {
+        // 老不死 奥义：魔都早高峰·二号线终极打卡 (上海地铁二号线极速冲撞!)
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.84 ? (1 - progress) / 0.16 : 1;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fade);
+        ctx.scale(p.facing, 1);
+
+        // 1. Glowing Shanghai Metro Line 2 rail tracks on ground
+        ctx.strokeStyle = '#2DD4BF';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(-p.halfW, -14);
+        ctx.lineTo(p.halfW, -14);
+        ctx.moveTo(-p.halfW, 14);
+        ctx.lineTo(p.halfW, 14);
+        ctx.stroke();
+
+        // 2. High-speed bullet train roaring through the lane!
+        const slideX = -160 + Math.min(1, progress * 2.4) * 195 + Math.sin(p.age * 0.8) * 6;
+        const trainW = 640;
+        const trainH = 128;
+
+        // Speed energy slipstream aura
+        const slipGrad = ctx.createLinearGradient(slideX - trainW * 0.5, -80, slideX + trainW * 0.55, -80);
+        slipGrad.addColorStop(0, 'rgba(45, 212, 191, 0)');
+        slipGrad.addColorStop(0.5, 'rgba(45, 212, 191, 0.38)');
+        slipGrad.addColorStop(1, 'rgba(251, 146, 60, 0.72)');
+        ctx.fillStyle = slipGrad;
+        ctx.fillRect(slideX - trainW * 0.55, -162, trainW * 1.15, trainH + 28);
+
+        // Sleek white-silver metro car body with angled aerodynamic nose
+        ctx.fillStyle = '#F8FAFC';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(slideX - trainW * 0.5, -152);
+        ctx.lineTo(slideX + trainW * 0.36, -152);
+        ctx.quadraticCurveTo(slideX + trainW * 0.54, -142, slideX + trainW * 0.52, -40);
+        ctx.lineTo(slideX - trainW * 0.5, -40);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Iconic Shanghai Metro Line 2 bright emerald/mint stripe + coral accent!
+        ctx.fillStyle = '#2DD4BF';
+        ctx.fillRect(slideX - trainW * 0.49, -86, trainW * 0.96, 18);
+        ctx.fillStyle = '#FB923C';
+        ctx.fillRect(slideX - trainW * 0.49, -66, trainW * 0.96, 7);
+
+        // Glowing train windows & cab windshield
+        ctx.fillStyle = '#0F172A';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 3;
+        for (let wx = slideX - trainW * 0.42; wx < slideX + trainW * 0.24; wx += 74) {
+          ctx.fillRect(wx, -138, 52, 38);
+          ctx.strokeRect(wx, -138, 52, 38);
+        }
+        // Aerodynamic driver windshield + blazing headlights
+        ctx.fillStyle = '#22D3EE';
+        ctx.beginPath();
+        ctx.moveTo(slideX + trainW * 0.3, -142);
+        ctx.lineTo(slideX + trainW * 0.47, -132);
+        ctx.lineTo(slideX + trainW * 0.45, -96);
+        ctx.lineTo(slideX + trainW * 0.3, -96);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFE600';
+        ctx.beginPath();
+        ctx.arc(slideX + trainW * 0.48, -56, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Bold Shanghai commuter comic callout flash (unflipped so Chinese text reads cleanly!)
+        ctx.scale(p.facing, 1);
+        const wordIdx = Math.floor(p.age / 14) % METRO_WORDS.length;
+        ctx.save();
+        ctx.translate(0, -184 - progress * 20);
+        ctx.rotate(Math.sin(p.age * 0.5) * 0.08);
+        ctx.font = '900 36px "Arial Black", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText(METRO_WORDS[wordIdx], 0, 0);
+        ctx.fillStyle = p.age % 6 < 3 ? '#2DD4BF' : '#FB923C';
+        ctx.fillText(METRO_WORDS[wordIdx], 0, 0);
+        ctx.restore();
+
+        ctx.restore();
+        break;
+      }
+
+      case 'tarot_cards': {
+        // 冷锋 1技能：冷锋三连飞牌 (旋转紫金锐刃塔罗牌 + 寒锋拖尾!)
+        ctx.save();
+        ctx.translate(0, -56);
+
+        // Frost-violet & star-gold slicing motion tail
+        ctx.save();
+        ctx.scale(p.facing, 1);
+        const trail = ctx.createLinearGradient(-84, 0, 12, 0);
+        trail.addColorStop(0, 'rgba(192, 132, 252, 0)');
+        trail.addColorStop(0.55, p.colorPrimary);
+        trail.addColorStop(1, '#FDE047');
+        ctx.fillStyle = trail;
+        ctx.beginPath();
+        ctx.moveTo(16, -12);
+        ctx.lineTo(-84, -3);
+        ctx.lineTo(-84, 3);
+        ctx.lineTo(16, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Spinning ornate gilded indigo Tarot card
+        ctx.rotate(p.age * 0.42 * p.facing);
+        ctx.fillStyle = '#1E1B4B';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(-16, -24, 32, 48, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(-12, -20, 24, 40);
+
+        // Glowing 4-point star emblem in center
+        ctx.fillStyle = p.colorPrimary;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const sr = i % 2 === 0 ? 11 : 4;
+          const a = (i * Math.PI) / 4;
+          const sx = Math.cos(a) * sr;
+          const sy = Math.sin(a) * sr;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        break;
+      }
+
+      case 'tarot_tower': {
+        // 冷锋 2技能·抽牌①「XVI·高塔」：星盘锁定 -> 天降紫金神雷柱!
+        const strikeAge = p.activeStartAge ?? 6;
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.72 ? Math.max(0, (1 - progress) / 0.28) : 1;
+        ctx.save();
+        ctx.globalAlpha = fade;
+
+        // Ground golden-violet Tarot magic circle
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * 0.9, 44, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#C084FC';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * 0.62, 30, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (p.age >= strikeAge) {
+          // Blazing celestial sky-to-ground lightning pillar!
+          const bw = 96 + Math.sin(p.age * 1.4) * 14;
+          const beamGrad = ctx.createLinearGradient(-bw * 0.5, 0, bw * 0.5, 0);
+          beamGrad.addColorStop(0, 'rgba(192, 132, 252, 0.2)');
+          beamGrad.addColorStop(0.25, '#C084FC');
+          beamGrad.addColorStop(0.5, '#FFFFFF');
+          beamGrad.addColorStop(0.75, '#FDE047');
+          beamGrad.addColorStop(1, 'rgba(192, 132, 252, 0.2)');
+          ctx.fillStyle = beamGrad;
+          ctx.fillRect(-bw * 0.5, -340, bw, 340);
+
+          // Jagged lightning bolt down the core
+          ctx.strokeStyle = '#FDE047';
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(0, -340);
+          ctx.lineTo(-22, -250);
+          ctx.lineTo(24, -170);
+          ctx.lineTo(-18, -90);
+          ctx.lineTo(14, -20);
+          ctx.lineTo(0, 0);
+          ctx.stroke();
+        }
+
+        // Giant hovering XVI · THE TOWER Tarot card at top!
+        ctx.save();
+        ctx.translate(0, -210 - Math.sin(p.age * 0.35) * 6);
+        ctx.fillStyle = '#1E1B4B';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(-26, -40, 52, 80, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(-21, -35, 42, 70);
+        ctx.font = '900 18px "Arial Black", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#FDE047';
+        ctx.fillText('XVI', 0, -14);
+        ctx.font = '900 16px "PingFang SC", sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('高塔', 0, 14);
+        ctx.restore();
+        ctx.restore();
+        break;
+      }
+
+      case 'tarot_moon': {
+        // 冷锋 2技能·抽牌②「XVIII·月亮」：星月护体回血 + 巨型弦月冲击波!
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.72 ? Math.max(0, (1 - progress) / 0.28) : 1;
+        ctx.save();
+        ctx.globalAlpha = fade;
+
+        // Expanding wide-Y moonlit mystic barrier rings
+        ctx.strokeStyle = '#C084FC';
+        ctx.lineWidth = 8 * (1 - progress * 0.45);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * (0.35 + progress * 0.65), 58 * (0.35 + progress * 0.65), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * (0.22 + progress * 0.5), 42 * (0.22 + progress * 0.5), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Luminous moon-violet aura halo
+        const r = 64 + progress * 115;
+        const grad = ctx.createRadialGradient(0, -82, 14, 0, -82, r);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+        grad.addColorStop(0.38, 'rgba(192, 132, 252, 0.75)');
+        grad.addColorStop(0.75, 'rgba(56, 189, 248, 0.35)');
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, -82, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Radiant Golden Crescent Moon emblem hovering above!
+        ctx.save();
+        ctx.translate(0, -142 - progress * 24);
+        ctx.fillStyle = '#FDE047';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 34, 0.4, Math.PI * 1.65);
+        ctx.arc(14, -4, 26, Math.PI * 1.55, 0.48, true);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Comic label
+        ctx.save();
+        ctx.translate(0, -184 - progress * 20);
+        ctx.font = '900 28px "Arial Black", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText('XVIII·月亮守护!!', 0, 0);
+        ctx.fillStyle = '#FDE047';
+        ctx.fillText('XVIII·月亮守护!!', 0, 0);
+        ctx.restore();
+        ctx.restore();
+        break;
+      }
+
+      case 'tarot_wheel': {
+        // 冷锋 2技能·抽牌③「X·命运之轮」：高速旋转星金八辐命运巨轮!
+        ctx.save();
+        ctx.translate(0, -76);
+        ctx.rotate(p.age * 0.28 * p.facing);
+
+        const r = 64;
+        // Outer celestial gold & royal violet wheel ring
+        ctx.fillStyle = 'rgba(30, 27, 75, 0.85)';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, r - 6, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#C084FC';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 8 golden astrological wheel spokes
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 4;
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * (r - 6), Math.sin(a) * (r - 6));
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        break;
+      }
+
+      case 'tarot_judgment': {
+        // 冷锋 奥义：大阿卡纳·命运审判终局 (巨型星盘法阵 + 七张大阿卡纳星辉光瀑!)
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.84 ? (1 - progress) / 0.16 : 1;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fade);
+
+        // 1. Giant rotating golden-violet astrological magic circle on ground
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * 0.92, 68, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#C084FC';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * 0.72, 52, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 2. Radiant celestial violet-gold judgment pillar aura
+        const pulse = 1 + Math.sin(p.age * 0.75) * 0.1;
+        const aura = ctx.createRadialGradient(0, -108, 20, 0, -108, 240 * pulse);
+        aura.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+        aura.addColorStop(0.32, 'rgba(253, 224, 71, 0.65)');
+        aura.addColorStop(0.68, 'rgba(192, 132, 252, 0.45)');
+        aura.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, -108, 240 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. SEVEN colossal Major Arcana Tarot Cards fanned across the sky raining frost-gold beams!
+        for (let i = 0; i < 7; i++) {
+          const offset = i - 3;
+          const cx = offset * 82;
+          const cy = -148 - (3 - Math.abs(offset)) * 18 + Math.sin(p.age * 0.35 + i) * 7;
+          const rot = offset * 0.12;
+
+          // Starlight judgment beam dropping from each Tarot card to the ground
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(192, 132, 252, 0.34)' : 'rgba(253, 224, 71, 0.32)';
+          ctx.fillRect(cx - 18, cy, 36, Math.abs(cy));
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(rot);
+          ctx.fillStyle = '#1E1B4B';
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.roundRect(-24, -38, 48, 76, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.strokeStyle = '#FDE047';
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(-19, -33, 38, 66);
+
+          ctx.font = '900 17px "Arial Black", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#FDE047';
+          ctx.fillText(ARCANA_ROMANS[i], 0, 6);
+          ctx.restore();
+        }
+
+        // 4. Bold comic Tarot judgment callout
+        const wordIdx = Math.floor(p.age / 14) % TAROT_WORDS.length;
+        ctx.save();
+        ctx.translate(0, -238 - progress * 16);
+        ctx.rotate(Math.sin(p.age * 0.5) * 0.07);
+        ctx.font = '900 36px "Arial Black", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText(TAROT_WORDS[wordIdx], 0, 0);
+        ctx.fillStyle = p.age % 6 < 3 ? '#FDE047' : '#C084FC';
+        ctx.fillText(TAROT_WORDS[wordIdx], 0, 0);
+        ctx.restore();
+
+        ctx.restore();
+        break;
+      }
+
+      case 'navel_orange_volley': {
+        // 小梅 1技能：鲜榨脐橙连环弹 (高速旋转弹跳大脐橙 + 鲜榨橙汁金光!)
+        ctx.save();
+        ctx.translate(0, -34);
+
+        // Citrus splash motion halo
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 38, p.age * 0.4, p.age * 0.4 + Math.PI * 1.25);
+        ctx.stroke();
+
+        // Spinning plump glossy Navel Orange
+        ctx.rotate(p.age * 0.34 * p.facing);
+        const og = ctx.createRadialGradient(-10, -10, 4, 0, 0, 32);
+        og.addColorStop(0, '#FDE047');
+        og.addColorStop(0.42, '#FF8C00');
+        og.addColorStop(1, '#EA580C');
+        ctx.fillStyle = og;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Characteristic navel dimple & top stem
+        ctx.fillStyle = '#7C2D12';
+        ctx.beginPath();
+        ctx.arc(0, -24, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#7C2D12';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 22, 6, 0, Math.PI);
+        ctx.stroke();
+
+        // Glossy specular shine
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.beginPath();
+        ctx.ellipse(-11, -11, 9, 5, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        break;
+      }
+
+      case 'white_night_sun': {
+        // 小梅 2技能：白夜行·幻日影步 (苍白冷日黑蚀领域 + 黑白剪纸暗影双斩!)
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.72 ? Math.max(0, (1 - progress) / 0.28) : 1;
+        ctx.save();
+        ctx.globalAlpha = fade;
+
+        // Ground monochrome eclipse zone ring
+        ctx.strokeStyle = '#F8FAFC';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * (0.45 + progress * 0.55), 58 * (0.45 + progress * 0.55), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#9333EA';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.halfW * (0.3 + progress * 0.45), 42 * (0.3 + progress * 0.45), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Haunting Pale White Midnight Sun Eclipse floating in center!
+        const sunY = -102;
+        const coronaR = 76 + Math.sin(p.age * 0.8) * 8;
+        const corona = ctx.createRadialGradient(0, sunY, 36, 0, sunY, coronaR * 1.45);
+        corona.addColorStop(0, 'rgba(248, 250, 252, 0.95)');
+        corona.addColorStop(0.55, 'rgba(147, 51, 234, 0.42)');
+        corona.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        ctx.fillStyle = corona;
+        ctx.beginPath();
+        ctx.arc(0, sunY, coronaR * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Spiky pale silver corona ring + pitch-black eclipse disc
+        ctx.fillStyle = '#090A0F';
+        ctx.strokeStyle = '#F8FAFC';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, sunY, 44, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Dual sweeping silhouette paper-cut blades crossing the White Night!
+        ctx.save();
+        ctx.translate(0, sunY);
+        ctx.rotate(progress * 2.4 * p.facing);
+        ctx.strokeStyle = '#F8FAFC';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 108, -0.75, 0.75);
+        ctx.stroke();
+        ctx.strokeStyle = '#090A0F';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 108, Math.PI - 0.75, Math.PI + 0.75);
+        ctx.stroke();
+        ctx.restore();
+
+        // Haunting comic title
+        ctx.save();
+        ctx.translate(0, -178 - progress * 22);
+        ctx.font = '900 32px "Arial Black", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText('白夜行!!', 0, 0);
+        ctx.fillStyle = p.age % 6 < 3 ? '#F8FAFC' : '#C084FC';
+        ctx.fillText('白夜行!!', 0, 0);
+        ctx.restore();
+        ctx.restore();
+        break;
+      }
+
+      case 'shawshank_redemption': {
+        // 小梅 奥义：肖申克的救赎·飞天自由圣降 (倾盆暴雨 + 天降神雷 + 落地自由冲击坑!)
+        const progress = p.age / p.maxAge;
+        const fade = progress > 0.85 ? (1 - progress) / 0.15 : 1;
+        const landed = p.age >= 37;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fade);
+
+        // 1. Diagonal pouring Shawshank storm rain streaks across the arena!
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
+        ctx.lineWidth = 2.5;
+        for (let i = 0; i < 24; i++) {
+          const rx = ((i * 73 + p.age * 17) % 620) - 310;
+          const ry = ((i * 59 + p.age * 34) % 340) - 320;
+          ctx.beginPath();
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx - 14, ry + 34);
+          ctx.stroke();
+        }
+
+        // 2. Jagged storm lightning bolts splitting the rainy sky!
+        if (p.age % 7 < 4 || landed) {
+          ctx.strokeStyle = '#FDE047';
+          ctx.lineWidth = 5;
+          const lx = Math.sin(p.age * 1.7) * 140;
+          ctx.beginPath();
+          ctx.moveTo(lx, -380);
+          ctx.lineTo(lx - 26, -260);
+          ctx.lineTo(lx + 22, -160);
+          ctx.lineTo(lx - 18, -70);
+          ctx.lineTo(lx + 10, 0);
+          ctx.stroke();
+        }
+
+        // 3. Before landing: target rain zone; After landing (age >= 37): MASSIVE FREEDOM CRATER SHOCKWAVE!
+        if (!landed) {
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.halfW * 0.78, 56, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          const landProg = Math.min(1, (p.age - 37) / 28);
+          const boomR = 95 + landProg * 235;
+          const boomGrad = ctx.createRadialGradient(0, -40, 18, 0, -40, boomR);
+          boomGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+          boomGrad.addColorStop(0.32, 'rgba(253, 224, 71, 0.8)');
+          boomGrad.addColorStop(0.68, 'rgba(56, 189, 248, 0.45)');
+          boomGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = boomGrad;
+          ctx.beginPath();
+          ctx.arc(0, -40, boomR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Concentric crater earthquake rings
+          ctx.strokeStyle = '#FDE047';
+          ctx.lineWidth = 10 * (1 - landProg * 0.6);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.halfW * (0.45 + landProg * 0.65), 74 * (0.45 + landProg * 0.65), 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 6 * (1 - landProg * 0.6);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.halfW * (0.25 + landProg * 0.48), 50 * (0.25 + landProg * 0.48), 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // 4. Bold comic Shawshank callout flash
+        const wordIdx = Math.floor(p.age / 16) % SHAWSHANK_WORDS.length;
+        ctx.save();
+        ctx.translate(0, -210 - progress * 20);
+        ctx.rotate(Math.sin(p.age * 0.5) * 0.07);
+        ctx.font = '900 38px "Arial Black", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText(SHAWSHANK_WORDS[wordIdx], 0, 0);
+        ctx.fillStyle = landed ? '#FDE047' : '#38BDF8';
+        ctx.fillText(SHAWSHANK_WORDS[wordIdx], 0, 0);
+        ctx.restore();
+
         ctx.restore();
         break;
       }

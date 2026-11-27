@@ -30,6 +30,10 @@ export type ActionSlotType =
   | 'scroll'
   | 'ultimate';
 
+export type KnockdownKind = 'soft' | 'hard';
+
+export type WakeupKind = 'normal' | 'protected' | 'quick';
+
 export interface HitboxSpec {
   startFrame: number;
   endFrame: number;
@@ -43,6 +47,7 @@ export interface HitboxSpec {
   hitstopFrames: number;
   pushVx: number;        // Horizontal knockback (multiplied by attacker facing)
   launchVz: number;      // Vertical launch (>0 sends into airborne juggle)
+  knockdown?: KnockdownKind;       // Direct knockdown ('soft' = fast techable, 'hard' = heavy slam)
   canHitGrounded?: boolean;        // 扫地 (OTG)!
   ignoreProtectionScaling?: boolean; // True for Ultimates
   unsubstitutable?: boolean;       // Brief grab/cinematic lock
@@ -63,7 +68,22 @@ export interface ProjectileSpawnSpec {
     | 'pink_meteor'
     | 'silver_saucer'
     | 'canele_bomb'
-    | 'canele_feast';
+    | 'canele_feast'
+    | 'hexa_funnels'
+    | 'visor_beam'
+    | 'qiyan_gundam_cannon'
+    | 'rolling_suitcase'
+    | 'coffee_splash'
+    | 'metro_rush_train'
+    | 'tarot_cards'
+    | 'tarot_draw'
+    | 'tarot_tower'
+    | 'tarot_moon'
+    | 'tarot_wheel'
+    | 'tarot_judgment'
+    | 'navel_orange_volley'
+    | 'white_night_sun'
+    | 'shawshank_redemption';
   offsetX: number;
   offsetZ: number;
 }
@@ -88,7 +108,17 @@ export interface ActionFrameData {
   };
   hitboxes: HitboxSpec[];
   spawns?: ProjectileSpawnSpec[];
-  vfxTag?: 'slash_cyan' | 'slash_pink' | 'slash_amber' | 'spark_gold' | 'balloon_slam' | 'chakra_burst';
+  vfxTag?:
+    | 'slash_cyan'
+    | 'slash_pink'
+    | 'slash_amber'
+    | 'slash_crimson'
+    | 'slash_teal'
+    | 'slash_violet'
+    | 'slash_orange'
+    | 'spark_gold'
+    | 'balloon_slam'
+    | 'chakra_burst';
 }
 
 export interface FighterAssetsConfig {
@@ -153,4 +183,5 @@ export interface ProtectionSnapshot {
   level: ProtectionLevel;
   gravityScale: number;
   damageScale: number;
+  launchScale: number;
 }

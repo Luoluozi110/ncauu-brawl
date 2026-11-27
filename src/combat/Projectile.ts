@@ -1,6 +1,6 @@
 import { Box3D } from '../core/Collision3D';
 import { STAGE_MAX_X, STAGE_MIN_X, Vec3 } from '../core/Space25D';
-import { ProjectileSpawnSpec } from './types';
+import { KnockdownKind, ProjectileSpawnSpec } from './types';
 
 export interface ActiveProjectile {
   id: number;
@@ -21,13 +21,18 @@ export interface ActiveProjectile {
   hitstopFrames: number;
   pushVx: number;
   launchVz: number;
+  knockdown?: KnockdownKind;
   canHitGrounded: boolean;
   grantsChakraDot: boolean;
   ignoreProtectionScaling?: boolean;
   piercing: boolean;
   rehitInterval: number;
   lastHitFrame: number;
+  maxHits?: number;
+  hitsDealt?: number;
+  singleHitPerCastGroup?: boolean;
   activeStartAge?: number;
+  delayedVel?: Vec3;
   bouncesLeft?: number;
   colorPrimary: string;
   colorSecondary: string;
@@ -35,7 +40,34 @@ export interface ActiveProjectile {
 
 let nextProjId = 1;
 
+export function cloneProjectile(p: ActiveProjectile): ActiveProjectile {
+  return {
+    ...p,
+    pos: { ...p.pos },
+    prevPos: { ...p.prevPos },
+    vel: { ...p.vel },
+    delayedVel: p.delayedVel ? { ...p.delayedVel } : undefined,
+  };
+}
+
 export function spawnProjectilesForSpec(
+  ownerSlot: 0 | 1,
+  castGroupId: number,
+  origin: Vec3,
+  facing: 1 | -1,
+  spec: ProjectileSpawnSpec,
+  allocId?: () => number
+): ActiveProjectile[] {
+  const list = buildProjectilesForSpec(ownerSlot, castGroupId, origin, facing, spec);
+  if (allocId) {
+    for (const proj of list) {
+      proj.id = allocId();
+    }
+  }
+  return list;
+}
+
+function buildProjectilesForSpec(
   ownerSlot: 0 | 1,
   castGroupId: number,
   origin: Vec3,
@@ -50,43 +82,46 @@ export function spawnProjectilesForSpec(
 
   switch (spec.kind) {
     case 'grey_puppet':
-      // 猪猪糖 1技能：灰毛绒手偶突袭 (多段撕咬 + 扫地 + 脱手蹭豆)
+      // 猪猪糖 1技能：灰毛绒手偶突袭 (稳定2段撕咬 + 扫地 + 脱手蹭豆)
       return [
         {
           id: nextProjId++,
           ownerSlot,
           castGroupId,
           kind: 'grey_puppet',
-          pos: { ...basePos },
-          prevPos: { ...basePos },
+          pos: { x: basePos.x, y: basePos.y, z: 0 },
+          prevPos: { x: basePos.x, y: basePos.y, z: 0 },
           vel: { x: 10.8 * facing, y: 0, z: 0 },
           facing,
           age: 0,
-          maxAge: 56,
-          halfW: 60,
-          halfY: 60,
-          height: 112,
-          damage: 48,
+          maxAge: 52,
+          halfW: 48,
+          halfY: 46,
+          height: 128,
+          damage: 36,
           hitstunFrames: 26,
           hitstopFrames: 3,
           pushVx: 7.4,
-          launchVz: 9.0,
+          launchVz: 6.4,
+          knockdown: 'soft',
           canHitGrounded: true,
           grantsChakraDot: true,
           piercing: true,
-          rehitInterval: 11,
+          rehitInterval: 10,
           lastHitFrame: -99,
+          maxHits: 2,
+          hitsDealt: 0,
           colorPrimary: '#9CA3AF',
           colorSecondary: '#00F0FF',
         },
       ];
 
     case 'pixel_star_fan': {
-      // 猪猪糖 2技能：像素魔理沙三向大Y轴星弹 (闪避后撤 + 可扫地)
-      const laneOffsets = [-1.45, 0, 1.45];
+      // 猪猪糖 2技能：像素魔理沙三向大Y轴星弹 (闪避后撤 + 击倒 + 可扫地，同次施放不重叠瞬秒)
+      const laneOffsets = [-2.2, 0, 2.2];
       const colors = ['#FFE600', '#FF2A85', '#00F0FF'];
       return laneOffsets.map((vy, idx) => {
-        const p = { x: basePos.x, y: basePos.y + vy * 11, z: basePos.z + 8 };
+        const p = { x: basePos.x, y: basePos.y + vy * 11, z: 0 };
         return {
           id: nextProjId++,
           ownerSlot,
@@ -98,18 +133,20 @@ export function spawnProjectilesForSpec(
           facing,
           age: 0,
           maxAge: 56,
-          halfW: 50,
-          halfY: 66,
-          height: 105,
+          halfW: 36,
+          halfY: 36,
+          height: 115,
           damage: 66,
           hitstunFrames: 26,
           hitstopFrames: 4,
-          pushVx: 6.2,
-          launchVz: 8.0,
+          pushVx: 6.4,
+          launchVz: 6.4,
+          knockdown: 'soft',
           canHitGrounded: true,
           grantsChakraDot: true,
           piercing: false,
-          rehitInterval: 999,
+          singleHitPerCastGroup: true,
+          rehitInterval: 1,
           lastHitFrame: -99,
           colorPrimary: colors[idx],
           colorSecondary: '#FFFFFF',
@@ -118,7 +155,7 @@ export function spawnProjectilesForSpec(
     }
 
     case 'ghost_screech':
-      // 米老鼠 2技能：「鬼叫」全周身大Y轴魔音震荡波 (3段破防 + 扫地 + 脱手蹭豆)
+      // 米老鼠 2技能：「鬼叫」全周身大Y轴魔音震荡波 (3段破防 + 击倒 + 扫地 + 脱手蹭豆)
       return [
         {
           id: nextProjId++,
@@ -134,11 +171,12 @@ export function spawnProjectilesForSpec(
           halfW: 150,
           halfY: 84, // Wide Y-axis scream, while still leaving room to Y-dodge
           height: 165,
-          damage: 30,
+          damage: 22,
           hitstunFrames: 26,
           hitstopFrames: 2,
-          pushVx: 4.8,
-          launchVz: 8.6,
+          pushVx: 5.2,
+          launchVz: 6.6,
+          knockdown: 'soft',
           canHitGrounded: true, // Full OTG 扫地!
           grantsChakraDot: true,
           piercing: true,
@@ -206,6 +244,7 @@ export function spawnProjectilesForSpec(
           hitstopFrames: 2,
           pushVx: 3.4,
           launchVz: 10.6,
+          knockdown: 'hard',
           canHitGrounded: true,
           grantsChakraDot: false,
           ignoreProtectionScaling: true,
@@ -239,7 +278,8 @@ export function spawnProjectilesForSpec(
           hitstunFrames: 30,
           hitstopFrames: 5,
           pushVx: 6.2,
-          launchVz: 10.5,
+          launchVz: 7.4,
+          knockdown: 'soft',
           canHitGrounded: true,
           grantsChakraDot: true,
           piercing: true,
@@ -286,7 +326,7 @@ export function spawnProjectilesForSpec(
     }
 
     case 'master_spark_beam': {
-      const p = { x: origin.x + 400 * facing, y: origin.y, z: 0 };
+      const p = { x: origin.x + 420 * facing, y: origin.y, z: 0 };
       return [
         {
           id: nextProjId++,
@@ -299,7 +339,7 @@ export function spawnProjectilesForSpec(
           facing,
           age: 0,
           maxAge: 56,
-          halfW: 440,
+          halfW: 400,
           halfY: 130,
           height: 240,
           damage: 44,
@@ -307,6 +347,7 @@ export function spawnProjectilesForSpec(
           hitstopFrames: 2,
           pushVx: 4.0,
           launchVz: 6.6,
+          knockdown: 'hard',
           canHitGrounded: true,
           grantsChakraDot: false,
           ignoreProtectionScaling: true,
@@ -341,6 +382,7 @@ export function spawnProjectilesForSpec(
           hitstopFrames: 2,
           pushVx: 3.0,
           launchVz: 10.4,
+          knockdown: 'hard',
           canHitGrounded: true,
           grantsChakraDot: false,
           ignoreProtectionScaling: true,
@@ -409,8 +451,9 @@ export function spawnProjectilesForSpec(
           damage: 58,
           hitstunFrames: 30,
           hitstopFrames: 5,
-          pushVx: 5.2,
-          launchVz: 10.8,
+          pushVx: 5.8,
+          launchVz: 7.2,
+          knockdown: 'hard',
           canHitGrounded: true,
           grantsChakraDot: true,
           piercing: true,
@@ -445,6 +488,7 @@ export function spawnProjectilesForSpec(
           hitstopFrames: 2,
           pushVx: 2.2,
           launchVz: 9.2,
+          knockdown: 'hard',
           canHitGrounded: true,
           grantsChakraDot: false,
           ignoreProtectionScaling: true,
@@ -453,6 +497,531 @@ export function spawnProjectilesForSpec(
           lastHitFrame: -99,
           colorPrimary: '#FFB800',
           colorSecondary: '#A855F7',
+        },
+      ];
+    }
+
+    case 'hexa_funnels': {
+      // 七言六方 1技能：六方浮游炮阵 (3台六方机甲立方体悬停锁定 -> 收束突射光束击倒扫地!)
+      const formations: Array<{ dx: number; dy: number; vy: number; c1: string; c2: string }> = [
+        { dx: 102, dy: -56, vy: 1.25, c1: '#FF3B30', c2: '#38BDF8' },
+        { dx: 146, dy: 0, vy: 0, c1: '#38BDF8', c2: '#FF3B30' },
+        { dx: 102, dy: 56, vy: -1.25, c1: '#FF3B30', c2: '#38BDF8' },
+      ];
+      return formations.map((f) => {
+        const p = {
+          x: origin.x + f.dx * facing,
+          y: origin.y + f.dy,
+          z: Math.max(0, origin.z + 24),
+        };
+        return {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'hexa_funnels',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 0, y: 0, z: 0 },
+          delayedVel: { x: 17.6 * facing, y: f.vy, z: 0 },
+          facing,
+          age: 0,
+          activeStartAge: 8,
+          maxAge: 42,
+          halfW: 54,
+          halfY: 50,
+          height: 112,
+          damage: 36,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 5.8,
+          launchVz: 6.4,
+          knockdown: 'soft',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 18,
+          lastHitFrame: -99,
+          colorPrimary: f.c1,
+          colorSecondary: f.c2,
+        };
+      });
+    }
+
+    case 'visor_beam': {
+      // 七言六方 2技能：高达墨镜激光冲 (瞬发炽红墨镜光束，自带远距重击倒与扫地!)
+      const p = { x: origin.x + 225 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'visor_beam',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 2.4 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 18,
+          halfW: 188,
+          halfY: 56,
+          height: 138,
+          damage: 52,
+          hitstunFrames: 28,
+          hitstopFrames: 4,
+          pushVx: 7.4,
+          launchVz: 6.8,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 99,
+          lastHitFrame: -99,
+          colorPrimary: '#FF3B30',
+          colorSecondary: '#38BDF8',
+        },
+      ];
+    }
+
+    case 'qiyan_gundam_cannon': {
+      // 七言六方 奥义：七言绝句·六方高达降临 (六方结界巨门 + 6台浮游立方 + 超级光束水墨炮!)
+      const p = { x: origin.x + 255 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'qiyan_gundam_cannon',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 0, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 58,
+          halfW: 295,
+          halfY: 132,
+          height: 235,
+          damage: 46,
+          hitstunFrames: 38,
+          hitstopFrames: 2,
+          pushVx: 3.2,
+          launchVz: 8.2,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: false,
+          ignoreProtectionScaling: true,
+          piercing: true,
+          rehitInterval: 9,
+          lastHitFrame: -99,
+          colorPrimary: '#FF3B30',
+          colorSecondary: '#38BDF8',
+        },
+      ];
+    }
+
+    case 'rolling_suitcase': {
+      // 老不死 1技能：早高峰拉杆箱冲锋 (高速滚压出差硬壳箱，多段撞击 + 击倒 + 扫地 + 蹭豆!)
+      const p = { x: basePos.x, y: basePos.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'rolling_suitcase',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 13.8 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 52,
+          halfW: 54,
+          halfY: 62,
+          height: 108,
+          damage: 38,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 6.4,
+          launchVz: 6.6,
+          knockdown: 'soft',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 10,
+          lastHitFrame: -99,
+          colorPrimary: '#2DD4BF',
+          colorSecondary: '#FB923C',
+        },
+      ];
+    }
+
+    case 'coffee_splash': {
+      // 老不死 2技能：冰美式续命爆 (喝冰美式回复55血 + 周身大Y轴冰块咖啡因重击倒震荡波扫地!)
+      const p = { x: origin.x + 24 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'coffee_splash',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 0.5 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 34,
+          halfW: 152,
+          halfY: 90,
+          height: 158,
+          damage: 64,
+          hitstunFrames: 30,
+          hitstopFrames: 5,
+          pushVx: 7.2,
+          launchVz: 7.2,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 99,
+          lastHitFrame: -99,
+          colorPrimary: '#2DD4BF',
+          colorSecondary: '#FB923C',
+        },
+      ];
+    }
+
+    case 'metro_rush_train': {
+      // 老不死 奥义：魔都早高峰·二号线终极打卡 (上海地铁二号线极速列车冲撞陆家嘴!)
+      const p = { x: origin.x + 330 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'metro_rush_train',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 2.6 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 58,
+          halfW: 375,
+          halfY: 132,
+          height: 230,
+          damage: 46,
+          hitstunFrames: 38,
+          hitstopFrames: 2,
+          pushVx: 1.8,
+          launchVz: 8.4,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: false,
+          ignoreProtectionScaling: true,
+          piercing: true,
+          rehitInterval: 9,
+          lastHitFrame: -99,
+          colorPrimary: '#2DD4BF',
+          colorSecondary: '#FB923C',
+        },
+      ];
+    }
+
+    case 'tarot_cards': {
+      // 冷锋 1技能：冷锋三连飞牌 (3张锐利星金紫刃塔罗牌，高速穿透扇斩 + 击倒 + 扫地 + 蹭豆!)
+      const fan: Array<{ dx: number; vy: number; c1: string }> = [
+        { dx: 0, vy: -0.95, c1: '#C084FC' },
+        { dx: 26, vy: 0, c1: '#FDE047' },
+        { dx: 0, vy: 0.95, c1: '#38BDF8' },
+      ];
+      return fan.map((card) => {
+        const p = {
+          x: basePos.x + card.dx * facing,
+          y: basePos.y + card.vy * 14,
+          z: basePos.z + 18,
+        };
+        return {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'tarot_cards',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 16.4 * facing, y: card.vy, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 46,
+          halfW: 48,
+          halfY: 54,
+          height: 108,
+          damage: 36,
+          hitstunFrames: 25,
+          hitstopFrames: 3,
+          pushVx: 5.4,
+          launchVz: 6.4,
+          knockdown: 'soft',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 20,
+          lastHitFrame: -99,
+          colorPrimary: card.c1,
+          colorSecondary: '#FDE047',
+        };
+      });
+    }
+
+    case 'tarot_draw':
+      // Actual Major Arcana card (tower / moon / wheel) is dispatched dynamically in BattleSimulation!
+      return [];
+
+    case 'tarot_tower': {
+      // 冷锋 2技能·抽牌①「XVI·高塔」：追踪天降紫金星雷柱 (高伤重击倒 + 扫地!)
+      const p = { x: origin.x, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'tarot_tower',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 0, y: 0, z: 0 },
+          facing,
+          age: 0,
+          activeStartAge: 6,
+          maxAge: 34,
+          halfW: 96,
+          halfY: 80,
+          height: 230,
+          damage: 76,
+          hitstunFrames: 32,
+          hitstopFrames: 5,
+          pushVx: 5.4,
+          launchVz: 7.4,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 99,
+          lastHitFrame: -99,
+          colorPrimary: '#FDE047',
+          colorSecondary: '#C084FC',
+        },
+      ];
+    }
+
+    case 'tarot_moon': {
+      // 冷锋 2技能·抽牌②「XVIII·月亮」：星月护体回血 + 大Y轴弦月重击倒冲击波 (无敌+扫地!)
+      const p = { x: origin.x + 18 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'tarot_moon',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 0.4 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 32,
+          halfW: 152,
+          halfY: 92,
+          height: 162,
+          damage: 54,
+          hitstunFrames: 28,
+          hitstopFrames: 4,
+          pushVx: 7.4,
+          launchVz: 7.0,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 99,
+          lastHitFrame: -99,
+          colorPrimary: '#C084FC',
+          colorSecondary: '#38BDF8',
+        },
+      ];
+    }
+
+    case 'tarot_wheel': {
+      // 冷锋 2技能·抽牌③「X·命运之轮」：巨型星盘金轮滚切 + 立刻减一技能3.5秒CD!
+      const p = { x: basePos.x, y: basePos.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'tarot_wheel',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 9.8 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 48,
+          halfW: 74,
+          halfY: 76,
+          height: 140,
+          damage: 32,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 5.2,
+          launchVz: 8.6,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 10,
+          lastHitFrame: -99,
+          colorPrimary: '#FDE047',
+          colorSecondary: '#C084FC',
+        },
+      ];
+    }
+
+    case 'tarot_judgment': {
+      // 冷锋 奥义：大阿卡纳·命运审判终局 (巨型星盘法阵 + 七张大阿卡纳神谕光柱!)
+      const p = { x: origin.x + 280 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'tarot_judgment',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 1.2 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 58,
+          halfW: 345,
+          halfY: 132,
+          height: 240,
+          damage: 46,
+          hitstunFrames: 38,
+          hitstopFrames: 2,
+          pushVx: 1.6,
+          launchVz: 8.8,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: false,
+          ignoreProtectionScaling: true,
+          piercing: true,
+          rehitInterval: 9,
+          lastHitFrame: -99,
+          colorPrimary: '#C084FC',
+          colorSecondary: '#FDE047',
+        },
+      ];
+    }
+
+    case 'navel_orange_volley': {
+      // 小梅 1技能：鲜榨脐橙连环弹 (双颗弹跳大脐橙，落地弹射溅射橙汁 + 多段扫地蹭豆!)
+      const pitches = [
+        { vx: 10.6, vz: 9.8, dy: -16 },
+        { vx: 15.0, vz: 7.4, dy: 16 },
+      ];
+      return pitches.map((pitch) => {
+        const p = {
+          x: basePos.x,
+          y: basePos.y + pitch.dy,
+          z: basePos.z + 52,
+        };
+        return {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'navel_orange_volley',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: pitch.vx * facing, y: 0, z: pitch.vz },
+          facing,
+          age: 0,
+          maxAge: 100,
+          halfW: 52,
+          halfY: 64,
+          height: 108,
+          damage: 46,
+          hitstunFrames: 28,
+          hitstopFrames: 4,
+          pushVx: 5.8,
+          launchVz: 9.2,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 18,
+          lastHitFrame: -99,
+          bouncesLeft: 2,
+          colorPrimary: '#FF7A00',
+          colorSecondary: '#FDE047',
+        };
+      });
+    }
+
+    case 'white_night_sun': {
+      // 小梅 2技能：白夜行·幻日影步 (苍白冷日黑蚀领域 + 双段暗影剪纸斩，大Y轴扫地!)
+      const p = { x: origin.x + 115 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'white_night_sun',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 1.0 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 30,
+          halfW: 158,
+          halfY: 94,
+          height: 175,
+          damage: 36,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 4.6,
+          launchVz: 9.2,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 10,
+          lastHitFrame: -99,
+          colorPrimary: '#F8FAFC',
+          colorSecondary: '#9333EA',
+        },
+      ];
+    }
+
+    case 'shawshank_redemption': {
+      // 小梅 奥义：肖申克的救赎·飞天自由圣降 (暴雨雷光升空连击 + 飞天重坠冲击波!)
+      const p = { x: origin.x + 195 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'shawshank_redemption',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 1.8 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 66,
+          halfW: 285,
+          halfY: 132,
+          height: 260,
+          damage: 34,
+          hitstunFrames: 38,
+          hitstopFrames: 2,
+          pushVx: 1.4,
+          launchVz: 8.6,
+          canHitGrounded: true,
+          grantsChakraDot: false,
+          ignoreProtectionScaling: true,
+          piercing: true,
+          rehitInterval: 10,
+          maxHits: 4,
+          lastHitFrame: -99,
+          colorPrimary: '#38BDF8',
+          colorSecondary: '#FDE047',
         },
       ];
     }
@@ -476,6 +1045,11 @@ export function tickProjectile(p: ActiveProjectile): boolean {
   p.prevPos.z = p.pos.z;
 
   p.age++;
+  if (p.delayedVel && p.activeStartAge !== undefined && p.age === p.activeStartAge) {
+    p.vel.x = p.delayedVel.x;
+    p.vel.y = p.delayedVel.y;
+    p.vel.z = p.delayedVel.z;
+  }
   p.pos.x += p.vel.x;
   p.pos.y += p.vel.y;
   p.pos.z += p.vel.z;
@@ -485,20 +1059,20 @@ export function tickProjectile(p: ActiveProjectile): boolean {
     p.vel.x -= 0.84 * p.facing;
   }
 
-  if (p.kind === 'bouncing_balloon') {
-    p.vel.z -= 0.58;
+  if (p.kind === 'bouncing_balloon' || p.kind === 'navel_orange_volley') {
+    p.vel.z -= p.kind === 'navel_orange_volley' ? 0.62 : 0.58;
     if (p.pos.z <= 0) {
       p.pos.z = 0;
       if ((p.bouncesLeft ?? 0) > 0) {
         p.bouncesLeft!--;
-        p.vel.z = 9.2;
+        p.vel.z = p.kind === 'navel_orange_volley' ? 9.4 : 9.2;
       } else {
         return false;
       }
     }
   }
 
-  if (p.pos.x < STAGE_MIN_X - 300 || p.pos.x > STAGE_MAX_X + 300) {
+  if (p.pos.x + p.halfW < STAGE_MIN_X - 300 || p.pos.x - p.halfW > STAGE_MAX_X + 300) {
     return false;
   }
   return p.age < p.maxAge;

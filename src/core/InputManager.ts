@@ -1,3 +1,10 @@
+import {
+  BUTTON_BITS,
+  decodePackedInput,
+  packFrameInput,
+  quantizeAxis,
+} from '../../shared/inputCodec.ts';
+
 export type ActionButton =
   | 'attack'
   | 'skill1'
@@ -10,6 +17,11 @@ export interface PlayerInputSnapshot {
   dx: number;
   dy: number;
   held: Record<ActionButton, boolean>;
+}
+
+export interface InputSimulationSnapshot {
+  prevHeld: [Record<ActionButton, boolean>, Record<ActionButton, boolean>];
+  bufferTimers: [Record<ActionButton, number>, Record<ActionButton, number>];
 }
 
 const BUFFER_FRAMES = 12; // ~200ms silky fighting game input buffer
@@ -142,23 +154,27 @@ export class InputManager {
   public onToggleDebug?: () => void;
 
   constructor() {
-    window.addEventListener('keydown', this.handleKeyDown, { passive: false });
-    window.addEventListener('keyup', this.handleKeyUp);
-    window.addEventListener('blur', this.handleResetAll);
-    window.addEventListener('contextmenu', this.handleResetAll);
-    window.addEventListener('compositionstart', this.handleResetAll);
-    window.addEventListener('compositionend', this.handleResetAll);
-    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      window.addEventListener('keydown', this.handleKeyDown, { passive: false });
+      window.addEventListener('keyup', this.handleKeyUp);
+      window.addEventListener('blur', this.handleResetAll);
+      window.addEventListener('contextmenu', this.handleResetAll);
+      window.addEventListener('compositionstart', this.handleResetAll);
+      window.addEventListener('compositionend', this.handleResetAll);
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
   }
 
   public destroy(): void {
-    window.removeEventListener('keydown', this.handleKeyDown);
-    window.removeEventListener('keyup', this.handleKeyUp);
-    window.removeEventListener('blur', this.handleResetAll);
-    window.removeEventListener('contextmenu', this.handleResetAll);
-    window.removeEventListener('compositionstart', this.handleResetAll);
-    window.removeEventListener('compositionend', this.handleResetAll);
-    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      window.removeEventListener('keydown', this.handleKeyDown);
+      window.removeEventListener('keyup', this.handleKeyUp);
+      window.removeEventListener('blur', this.handleResetAll);
+      window.removeEventListener('contextmenu', this.handleResetAll);
+      window.removeEventListener('compositionstart', this.handleResetAll);
+      window.removeEventListener('compositionend', this.handleResetAll);
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
   }
 
   private emptyButtons(): Record<ActionButton, boolean> {
@@ -322,5 +338,112 @@ export class InputManager {
 
   public clearBuffer(slot: 0 | 1): void {
     this.bufferTimers[slot] = this.emptyTimers();
+    this.prevHeld[slot] = this.emptyButtons();
+  }
+
+  public clearHardwarePulses(): void {
+    this.keyPulse.clear();
+    this.virtualPulse[0].clear();
+    this.virtualPulse[1].clear();
+  }
+
+  /**
+   * Samples local keyboard + virtual controls for a single simulation tick and
+   * packs them into a deterministic 32-bit network input integer.
+   * Consumes transient sub-frame tap pulses so fast taps are never dropped.
+   */
+  public sampleLocalPackedInput(sourceSlot: 0 | 1 = 0): number {
+    const map = KEY_MAPS[sourceSlot];
+    let dx = 0;
+    let dy = 0;
+    if (map.left.some((k) => this.keysDown.has(k))) dx -= 1;
+    if (map.right.some((k) => this.keysDown.has(k))) dx += 1;
+    if (map.up.some((k) => this.keysDown.has(k))) dy -= 1;
+    if (map.down.some((k) => this.keysDown.has(k))) dy += 1;
+
+    if (dx !== 0 && dy !== 0) {
+      const inv = 1 / Math.SQRT2;
+      dx *= inv;
+      dy *= inv;
+    }
+
+    if (this.virtualStick[sourceSlot].active) {
+      dx = this.virtualStick[sourceSlot].dx;
+      dy = this.virtualStick[sourceSlot].dy;
+    }
+
+    let heldMask = 0;
+    let pulseMask = 0;
+    for (const b of ALL_BUTTONS) {
+      const kbDown = map.buttons[b].some((k) => this.keysDown.has(k));
+      const kbPulsed = map.buttons[b].some((k) => this.keyPulse.has(k));
+      for (const k of map.buttons[b]) {
+        this.keyPulse.delete(k);
+      }
+      const vDown = this.virtualHeld[sourceSlot][b];
+      const vPulsed = this.virtualPulse[sourceSlot].has(b);
+
+      if (kbDown || vDown) {
+        heldMask |= BUTTON_BITS[b];
+      }
+      if (kbPulsed || vPulsed) {
+        pulseMask |= BUTTON_BITS[b];
+      }
+    }
+    this.virtualPulse[sourceSlot].clear();
+
+    return packFrameInput({
+      qx: quantizeAxis(dx),
+      qy: quantizeAxis(dy),
+      heldMask,
+      pulseMask,
+    });
+  }
+
+  /**
+   * Advances deterministic input buffer state for `slot` using a packed 32-bit network input.
+   * Safe for rollback and deterministic re-simulation.
+   */
+  public tickSlotFromPacked(slot: 0 | 1, packed: number): PlayerInputSnapshot {
+    const decoded = decodePackedInput(packed);
+    const held = this.emptyButtons();
+
+    for (const b of ALL_BUTTONS) {
+      if (this.bufferTimers[slot][b] > 0) {
+        this.bufferTimers[slot][b]--;
+      }
+      const isHeld = decoded.held[b];
+      const isPulsed = decoded.pulse[b];
+      const isDown = isHeld || isPulsed;
+      held[b] = isDown;
+
+      const justPressed = isPulsed || (isDown && !this.prevHeld[slot][b]);
+      if (justPressed) {
+        this.bufferTimers[slot][b] = BUFFER_FRAMES;
+      }
+      this.prevHeld[slot][b] = isHeld;
+    }
+
+    return {
+      dx: decoded.dx,
+      dy: decoded.dy,
+      held,
+    };
+  }
+
+  public getBufferTimers(slot: 0 | 1): Readonly<Record<ActionButton, number>> {
+    return this.bufferTimers[slot];
+  }
+
+  public saveSimulationState(): InputSimulationSnapshot {
+    return {
+      prevHeld: [{ ...this.prevHeld[0] }, { ...this.prevHeld[1] }],
+      bufferTimers: [{ ...this.bufferTimers[0] }, { ...this.bufferTimers[1] }],
+    };
+  }
+
+  public loadSimulationState(snap: InputSimulationSnapshot): void {
+    this.prevHeld = [{ ...snap.prevHeld[0] }, { ...snap.prevHeld[1] }];
+    this.bufferTimers = [{ ...snap.bufferTimers[0] }, { ...snap.bufferTimers[1] }];
   }
 }

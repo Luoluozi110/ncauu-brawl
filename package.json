@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc && vite build",
-    "preview": "vite preview --host"
+    "server": "node server/index.ts",
+    "build": "tsc && tsc -p tsconfig.server.json && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc && tsc -p tsconfig.server.json",
+    "test:online": "node scripts/run-online-tests.mjs"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

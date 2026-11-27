@@ -264,6 +264,7 @@ body {
 .fighter-hud.p2 .hp-trail {
   left: auto;
   right: 0;
+  background: var(--crimson-alert);
 }
 
 .hp-fill {
@@ -323,6 +324,42 @@ body {
   to { transform: rotate(45deg) scale(1.2); }
 }
 
+.resource-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fighter-hud.p2 .resource-badges {
+  flex-direction: row-reverse;
+}
+
+.wakeup-tracker-badge {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 900;
+  padding: 2px 8px;
+  background: #111420;
+  border: 2px solid var(--acid-yellow);
+  color: var(--acid-yellow);
+  box-shadow: 3px 3px 0 #000;
+  transform: skewX(-12deg);
+  white-space: nowrap;
+}
+
+.wakeup-tracker-badge.cooling {
+  border-color: #6b7280;
+  color: #9ca3af;
+}
+
+.wakeup-tracker-badge.ready-flash {
+  background: var(--cyber-cyan);
+  border-color: #000;
+  color: #000;
+  box-shadow: 0 0 12px var(--cyber-cyan), 3px 3px 0 #000;
+  animation: pulseAlert 0.28s infinite alternate;
+}
+
 .sub-tracker-badge {
   font-family: var(--font-display);
   font-size: 12px;
@@ -333,6 +370,7 @@ body {
   color: #00f0ff;
   box-shadow: 3px 3px 0 #000;
   transform: skewX(-12deg);
+  white-space: nowrap;
 }
 
 .sub-tracker-badge.cooling {
@@ -660,6 +698,20 @@ body {
   color: #000;
 }
 
+.wheel-btn.attack-main.quick-wakeup-now {
+  background: linear-gradient(135deg, #00f0ff, #e8ff00);
+  color: #000;
+  border-color: #000;
+  box-shadow: 0 0 26px #00f0ff, 4px 4px 0 #000;
+  animation: ultPulse 0.24s infinite alternate;
+}
+
+.wheel-btn.attack-main.quick-wakeup-now .cd-readout {
+  color: #090a0f;
+  text-shadow: none;
+  font-size: 12px;
+}
+
 .wheel-btn.btn-skill1 {
   right: 124px;
   bottom: 10px;
@@ -833,10 +885,10 @@ body {
   box-shadow: 8px 8px 0 #000;
   padding: 14px 18px;
   display: grid;
-  grid-template-columns: 170px 1fr;
-  gap: 16px;
+  grid-template-columns: 168px 1fr;
+  gap: 15px;
   align-items: center;
-  height: 325px;
+  min-height: 330px;
 }
 
 .select-card.p1 {
@@ -887,14 +939,14 @@ body {
 .scroll-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 11px;
+  gap: 6px;
+  margin-bottom: 9px;
 }
 
-/* Generous tap target sizes so even at 0.52x phone scale they are super easy to tap! */
+/* Generous tap target sizes while keeping 7+ roster fighters tidy on 2 balanced rows */
 .choice-pill {
-  padding: 8px 14px;
-  font-size: 15px;
+  padding: 6px 10px;
+  font-size: 13.5px;
   font-weight: 800;
   background: #23283d;
   color: #fff;
@@ -1133,4 +1185,327 @@ body {
   font-size: 13px;
   border-radius: 4px;
   cursor: pointer;
+}
+
+/* ================= ONLINE MULTIPLAYER LOBBY & NETWORK HUD ================= */
+.tab-btn.online-tab {
+  border-color: var(--acid-yellow);
+  color: var(--acid-yellow);
+}
+
+.tab-btn.online-tab.selected {
+  background: var(--acid-yellow);
+  color: #000;
+  border-color: #000;
+  box-shadow: 4px 4px 0 var(--hot-pink);
+}
+
+.net-hud-pill {
+  display: none;
+  margin-top: 6px;
+  padding: 3px 10px;
+  background: rgba(9, 10, 16, 0.9);
+  border: 2px solid var(--cyber-cyan);
+  box-shadow: 3px 3px 0 #000;
+  font-family: var(--font-display);
+  font-size: 11px;
+  color: var(--cyber-cyan);
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+
+.net-hud-pill.visible {
+  display: inline-block;
+}
+
+.net-hud-pill.warn {
+  border-color: var(--amber-warn);
+  color: var(--amber-warn);
+}
+
+.net-hud-pill.danger {
+  border-color: var(--crimson-alert);
+  background: var(--crimson-alert);
+  color: #fff;
+}
+
+.online-countdown {
+  position: absolute;
+  top: 44%;
+  left: 50%;
+  transform: translate(-50%, -50%) skewX(-12deg);
+  display: none;
+  padding: 14px 36px;
+  background: var(--acid-yellow);
+  color: #000;
+  border: 5px solid #000;
+  box-shadow: 10px 10px 0 var(--hot-pink);
+  font-family: var(--font-display);
+  font-size: 46px;
+  z-index: 32;
+  white-space: nowrap;
+}
+
+.online-countdown.visible {
+  display: block;
+  animation: cutinSlam 0.16s ease-out;
+}
+
+.online-connect-bar,
+.online-room-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #141827;
+  border: 3px solid #000;
+  box-shadow: 5px 5px 0 #000;
+  margin-top: 8px;
+}
+
+.online-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.online-field.grow {
+  flex: 1;
+}
+
+.online-field label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--acid-yellow);
+  white-space: nowrap;
+}
+
+.online-input {
+  background: #090b12;
+  color: #fff;
+  border: 2.5px solid #334155;
+  padding: 6px 10px;
+  font-size: 13.5px;
+  font-weight: 700;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.online-input:focus {
+  border-color: var(--cyber-cyan);
+}
+
+.online-input.nick {
+  width: 130px;
+}
+
+.online-input.url {
+  width: 100%;
+  min-width: 200px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.online-input.code {
+  width: 155px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+
+.online-status-dot {
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border: 2px solid #000;
+  white-space: nowrap;
+}
+
+.online-status-dot.ok {
+  background: #064e3b;
+  color: #6ee7b7;
+}
+
+.online-status-dot.warn {
+  background: #78350f;
+  color: #fde68a;
+}
+
+.online-status-dot.err {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.online-error-bar {
+  margin-top: 6px;
+  padding: 6px 12px;
+  background: rgba(255, 30, 66, 0.22);
+  border-left: 4px solid var(--crimson-alert);
+  color: #fecdd3;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.online-actions-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 330px;
+  justify-content: center;
+}
+
+.online-action-box {
+  background: linear-gradient(145deg, #171b2b, #0e101a);
+  border: 4px solid #000;
+  border-right: 8px solid var(--hot-pink);
+  box-shadow: 7px 7px 0 #000;
+  padding: 14px 18px;
+}
+
+.online-action-box h4 {
+  margin: 0 0 6px 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  color: var(--cyber-cyan);
+}
+
+.online-action-box p {
+  margin: 0 0 12px 0;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.online-room-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.join-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.room-code-cluster,
+.room-meta-cluster {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.room-code-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: #9ca3af;
+}
+
+.room-code-value {
+  font-family: var(--font-display);
+  font-size: 26px;
+  letter-spacing: 3px;
+  color: var(--acid-yellow);
+  background: #000;
+  padding: 2px 12px;
+  border: 2.5px solid var(--acid-yellow);
+}
+
+.delay-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.choice-pill:disabled,
+.tab-btn:disabled,
+.start-duel-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.choice-pill.danger-pill {
+  background: #7f1d1d;
+  color: #fff;
+}
+
+.select-card.mine-slot {
+  box-shadow: 0 0 0 2px var(--acid-yellow), 8px 8px 0 #000;
+}
+
+.online-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.online-ready-pill {
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 900;
+  border: 2px solid #000;
+  white-space: nowrap;
+}
+
+.online-ready-pill.ready {
+  background: var(--acid-yellow);
+  color: #000;
+}
+
+.online-ready-pill.idle {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+.online-ready-pill.offline {
+  background: var(--crimson-alert);
+  color: #fff;
+}
+
+.empty-slot-card {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.empty-slot-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px;
+}
+
+.empty-slot-badge {
+  background: #1e293b;
+  color: var(--hot-pink);
+  border: 2px solid #000;
+  padding: 4px 12px;
+  font-family: var(--font-display);
+  font-size: 14px;
+}
+
+.empty-slot-title {
+  font-family: var(--font-display);
+  font-size: 24px;
+  color: #f8fafc;
+}
+
+.empty-slot-sub {
+  font-size: 13.5px;
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+
+.start-duel-btn.queue-active,
+.start-duel-btn.ready-active {
+  background: var(--cyber-cyan);
+  box-shadow: 7px 7px 0 var(--acid-yellow);
 }

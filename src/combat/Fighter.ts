@@ -6,18 +6,32 @@ import {
   ActionSlotType,
   FighterDefinition,
   FighterStateKind,
+  KnockdownKind,
   ProtectionSnapshot,
   SecretScrollId,
   SECRET_SCROLLS,
   SpritePose,
+  WakeupKind,
 } from './types';
 
 export const MAX_CHAKRA_DOTS = 4;
 export const INITIAL_CHAKRA_DOTS = 2;
 export const SUBSTITUTE_COOLDOWN_FRAMES = 15 * 60; // Classic 15.0s Naruto Mobile rule
 export const SUBSTITUTE_INVULN_FRAMES = 72; // 1.2s brief invincibility after Substitution Jutsu
-export const KNOCKDOWN_DURATION_FRAMES = 38;
-export const WAKEUP_INVULN_FRAMES = 28;
+export const KNOCKDOWN_SOFT_DURATION_FRAMES = 30;
+export const KNOCKDOWN_HARD_DURATION_FRAMES = 38;
+export const KNOCKDOWN_PROTECTED_DURATION_FRAMES = 20;
+export const KNOCKDOWN_LANDING_GRACE_FRAMES = 5; // Brief ground-impact bounce grace before OTG hits
+export const QUICK_WAKEUP_SOFT_WINDOW_FRAME = 6;
+export const QUICK_WAKEUP_HARD_WINDOW_FRAME = 14;
+export const QUICK_WAKEUP_PROTECTED_WINDOW_FRAME = 5;
+export const QUICK_WAKEUP_COOLDOWN_FRAMES = 3 * 60; // 3.0s CD (always free during 倒地保护!)
+export const QUICK_WAKEUP_DURATION_FRAMES = 11;
+export const QUICK_WAKEUP_NEUTRAL_DURATION_FRAMES = 9;
+export const QUICK_WAKEUP_INVULN_FRAMES = 22;
+export const WAKEUP_DURATION_FRAMES = 12;
+export const WAKEUP_INVULN_FRAMES = 34;
+export const PROTECTED_WAKEUP_INVULN_FRAMES = 38;
 export const BASE_GRAVITY = 0.7;
 
 export interface AfterimageGhost {
@@ -29,6 +43,59 @@ export interface AfterimageGhost {
   color: string;
   age: number;
   maxAge: number;
+}
+
+export interface FighterSnapshot {
+  scrollId: SecretScrollId;
+  pos: Vec3;
+  prevPos: Vec3;
+  vel: Vec3;
+  facing: 1 | -1;
+  hp: number;
+  trailHp: number;
+  trailHoldFrames: number;
+  chakraDots: number;
+  subCooldown: number;
+  quickWakeupCooldown: number;
+  skill1Cooldown: number;
+  skill2Cooldown: number;
+  scrollCooldown: number;
+  state: FighterStateKind;
+  stateFrame: number;
+  hitstunDuration: number;
+  unsubstitutableFrames: number;
+  knockdownKind: KnockdownKind;
+  pendingKnockdown: KnockdownKind | null;
+  knockdownProtected: boolean;
+  knockdownInstanceId: number;
+  wakeupKind: WakeupKind;
+  quickWakeupDir: { x: number; y: number };
+  invulnFromWakeup: boolean;
+  ultimateHoldFrames: number;
+  currentActionId: ActionSlotType | null;
+  currentActionCastId: number;
+  actionGrantedDot: boolean;
+  hitRegistry: Array<[number, number]>;
+  invulnFrames: number;
+  superArmorFrames: number;
+  flashWhiteFrames: number;
+  hitShakeFrames: number;
+  walkAnimPhase: number;
+  visualWalkBlend: number;
+  afterimages: AfterimageGhost[];
+  comboHitsTaken: number;
+  comboDamageTaken: number;
+  otgDamageTaken: number;
+  otgPickupCount: number;
+  knockdownCount: number;
+  groundHitstunHits: number;
+  wasOtgThisAirborne: boolean;
+  protectionLevel: ProtectionLevel;
+  activeComboCount: number;
+  activeComboDamage: number;
+  comboDisplayTimer: number;
+  immortalUsedThisRound: boolean;
+  tarotCycleIndex: number;
 }
 
 export class Fighter {
@@ -47,6 +114,7 @@ export class Fighter {
 
   public chakraDots: number = INITIAL_CHAKRA_DOTS;
   public subCooldown = 0;
+  public quickWakeupCooldown = 0;
   public skill1Cooldown = 0;
   public skill2Cooldown = 0;
   public scrollCooldown = 0;
@@ -55,6 +123,16 @@ export class Fighter {
   public stateFrame = 0;
   public hitstunDuration = 0;
   public unsubstitutableFrames = 0;
+
+  // Knockdown & Quick Wakeup state
+  public knockdownKind: KnockdownKind = 'soft';
+  public pendingKnockdown: KnockdownKind | null = null;
+  public knockdownProtected = false;
+  public knockdownInstanceId = 0;
+  public wakeupKind: WakeupKind = 'normal';
+  public quickWakeupDir: { x: number; y: number } = { x: 0, y: 0 };
+  public invulnFromWakeup = false;
+  public ultimateHoldFrames = 0;
 
   public currentAction: ActionFrameData | null = null;
   public currentActionCastId = 0;
@@ -70,10 +148,13 @@ export class Fighter {
   public visualWalkBlend = 0;
   public afterimages: AfterimageGhost[] = [];
 
-  // Anti-infinite Protection tracking (白 -> 黄 -> 红 + 扫地保护)
+  // Anti-infinite Protection tracking (白 -> 黄 -> 红 + 倒地保护 + 扫地保护)
   public comboHitsTaken = 0;
   public comboDamageTaken = 0;
   public otgDamageTaken = 0;
+  public otgPickupCount = 0;
+  public knockdownCount = 0;
+  public groundHitstunHits = 0;
   public wasOtgThisAirborne = false;
   public protectionLevel: ProtectionLevel = 'none';
 
@@ -81,6 +162,10 @@ export class Fighter {
   public activeComboCount = 0;
   public activeComboDamage = 0;
   public comboDisplayTimer = 0;
+
+  // Signature once-per-round passive & deck cycle state
+  public immortalUsedThisRound = false;
+  public tarotCycleIndex = 0;
 
   constructor(
     slot: 0 | 1,
@@ -131,12 +216,26 @@ export class Fighter {
     this.trailHoldFrames = 0;
     this.chakraDots = INITIAL_CHAKRA_DOTS;
     this.subCooldown = 0;
+    this.quickWakeupCooldown = 0;
     this.skill1Cooldown = 0;
     this.skill2Cooldown = 0;
     this.scrollCooldown = 0;
     this.state = 'idle';
     this.stateFrame = 0;
+    this.hitstunDuration = 0;
+    this.unsubstitutableFrames = 0;
+    this.knockdownKind = 'soft';
+    this.pendingKnockdown = null;
+    this.knockdownProtected = false;
+    this.knockdownInstanceId = 0;
+    this.wakeupKind = 'normal';
+    this.quickWakeupDir = { x: 0, y: 0 };
+    this.invulnFromWakeup = false;
+    this.ultimateHoldFrames = 0;
     this.currentAction = null;
+    this.currentActionCastId = 0;
+    this.actionGrantedDot = false;
+    this.hitRegistry.clear();
     this.invulnFrames = 0;
     this.superArmorFrames = 0;
     this.flashWhiteFrames = 0;
@@ -148,25 +247,58 @@ export class Fighter {
     this.activeComboCount = 0;
     this.activeComboDamage = 0;
     this.comboDisplayTimer = 0;
+    this.immortalUsedThisRound = false;
+    this.tarotCycleIndex = 0;
   }
 
   public resetProtection(): void {
     this.comboHitsTaken = 0;
     this.comboDamageTaken = 0;
     this.otgDamageTaken = 0;
+    this.otgPickupCount = 0;
+    this.knockdownCount = 0;
+    this.groundHitstunHits = 0;
     this.wasOtgThisAirborne = false;
+    this.pendingKnockdown = null;
     this.protectionLevel = 'none';
   }
 
   public getProtectionSnapshot(): ProtectionSnapshot {
     const ratio = this.comboDamageTaken / this.def.maxHp;
-    if (ratio >= 0.38) {
-      return { level: 'red', gravityScale: 2.25, damageScale: 0.55 };
+    if (ratio >= 0.3 || this.comboHitsTaken >= 10) {
+      return { level: 'red', gravityScale: 2.35, damageScale: 0.55, launchScale: 0.58 };
     }
-    if (ratio >= 0.22) {
-      return { level: 'yellow', gravityScale: 1.48, damageScale: 0.8 };
+    if (ratio >= 0.18 || this.comboHitsTaken >= 6) {
+      return { level: 'yellow', gravityScale: 1.55, damageScale: 0.78, launchScale: 0.8 };
     }
-    return { level: 'none', gravityScale: 1.0, damageScale: 1.0 };
+    return { level: 'none', gravityScale: 1.0, damageScale: 1.0, launchScale: 1.0 };
+  }
+
+  public shouldTriggerKnockdownProtection(): boolean {
+    if (this.protectionLevel === 'red') return true;
+    if (this.otgDamageTaken >= this.def.maxHp * 0.12 || this.otgPickupCount >= 2) return true;
+    if (this.otgPickupCount >= 1 && this.protectionLevel === 'yellow') return true;
+    if (this.knockdownCount >= 2) return true;
+    return false;
+  }
+
+  public getKnockdownDuration(): number {
+    if (this.knockdownProtected) return KNOCKDOWN_PROTECTED_DURATION_FRAMES;
+    return this.knockdownKind === 'hard'
+      ? KNOCKDOWN_HARD_DURATION_FRAMES
+      : KNOCKDOWN_SOFT_DURATION_FRAMES;
+  }
+
+  public canQuickWakeup(): boolean {
+    if (this.state !== 'knockdown') return false;
+    if (this.unsubstitutableFrames > 0) return false;
+    if (!this.knockdownProtected && this.quickWakeupCooldown > 0) return false;
+    const minFrame = this.knockdownProtected
+      ? QUICK_WAKEUP_PROTECTED_WINDOW_FRAME
+      : this.knockdownKind === 'hard'
+      ? QUICK_WAKEUP_HARD_WINDOW_FRAME
+      : QUICK_WAKEUP_SOFT_WINDOW_FRAME;
+    return this.stateFrame >= minFrame;
   }
 
   public getHurtbox(): Box3D {
@@ -184,6 +316,7 @@ export class Fighter {
   public canSubstitute(): boolean {
     if (this.chakraDots < 1 || this.subCooldown > 0) return false;
     if (this.unsubstitutableFrames > 0) return false;
+    if (this.knockdownProtected || this.invulnFrames > 0) return false;
     return (
       this.state === 'hitstun' ||
       this.state === 'launched' ||
@@ -218,8 +351,15 @@ export class Fighter {
     this.actionGrantedDot = false;
     this.hitRegistry.clear();
 
-    if (act.invulnEndFrame && act.invulnEndFrame > this.invulnFrames) {
-      this.invulnFrames = act.invulnEndFrame;
+    if (act.invulnEndFrame) {
+      this.invulnFromWakeup = false;
+      if (act.invulnEndFrame > this.invulnFrames) {
+        this.invulnFrames = act.invulnEndFrame;
+      }
+    } else if (this.invulnFromWakeup) {
+      // Attacking out of wakeup invuln trims remaining protection so wakeup mash isn't a free invincible punish
+      this.invulnFrames = Math.min(this.invulnFrames, 4);
+      this.invulnFromWakeup = false;
     }
     if (act.superArmorEndFrame && act.superArmorEndFrame > this.superArmorFrames) {
       this.superArmorFrames = act.superArmorEndFrame;
@@ -237,7 +377,15 @@ export class Fighter {
   public getCurrentPose(): SpritePose {
     switch (this.state) {
       case 'idle':
+        return 'idle';
       case 'wakeup':
+        if (
+          this.wakeupKind === 'quick' &&
+          this.stateFrame < 6 &&
+          (this.quickWakeupDir.x !== 0 || this.quickWakeupDir.y !== 0)
+        ) {
+          return 'run';
+        }
         return 'idle';
       case 'walk':
         return 'run';
@@ -246,6 +394,9 @@ export class Fighter {
       case 'hitstun':
         return 'hit';
       case 'launched':
+        if (this.pendingKnockdown !== null && this.stateFrame >= 3) {
+          return 'knockdown';
+        }
         return this.vel.z > -2 ? 'hit' : 'knockdown';
       case 'knockdown':
       case 'ko':
@@ -259,21 +410,29 @@ export class Fighter {
     if (infiniteResources) {
       this.chakraDots = MAX_CHAKRA_DOTS;
       this.subCooldown = 0;
+      this.quickWakeupCooldown = 0;
       this.skill1Cooldown = 0;
       this.skill2Cooldown = 0;
       this.scrollCooldown = 0;
     } else {
       if (this.subCooldown > 0) this.subCooldown--;
+      if (this.quickWakeupCooldown > 0) this.quickWakeupCooldown--;
       if (this.skill1Cooldown > 0) this.skill1Cooldown--;
       if (this.skill2Cooldown > 0) this.skill2Cooldown--;
       if (this.scrollCooldown > 0) this.scrollCooldown--;
     }
 
-    if (this.invulnFrames > 0) this.invulnFrames--;
+    if (this.invulnFrames > 0) {
+      this.invulnFrames--;
+      if (this.invulnFrames === 0) {
+        this.invulnFromWakeup = false;
+      }
+    }
     if (this.superArmorFrames > 0) this.superArmorFrames--;
     if (this.flashWhiteFrames > 0) this.flashWhiteFrames--;
     if (this.hitShakeFrames > 0) this.hitShakeFrames--;
     if (this.unsubstitutableFrames > 0) this.unsubstitutableFrames--;
+    if (this.ultimateHoldFrames > 0) this.ultimateHoldFrames--;
 
     if (this.afterimages.length > 0) {
       this.afterimages = this.afterimages.filter((g) => {
@@ -303,16 +462,27 @@ export class Fighter {
     this.pos.z += this.vel.z;
 
     if (this.pos.z <= 0) {
-      // Do not fight active walk velocity with friction; apply crisp stop damping when not walking
-      if (this.state !== 'walk') {
-        this.vel.x *= 0.68;
-        this.vel.y *= 0.68;
+      // Do not fight active walk or quick-wakeup roll velocity with friction
+      const isQuickRolling =
+        this.state === 'wakeup' &&
+        this.wakeupKind === 'quick' &&
+        this.stateFrame <= 8 &&
+        (this.quickWakeupDir.x !== 0 || this.quickWakeupDir.y !== 0);
+      if (this.state !== 'walk' && !isQuickRolling) {
+        const drag = this.state === 'knockdown' ? 0.8 : 0.68;
+        this.vel.x *= drag;
+        this.vel.y *= drag;
         if (Math.abs(this.vel.x) < 0.15) this.vel.x = 0;
         if (Math.abs(this.vel.y) < 0.15) this.vel.y = 0;
       }
     } else {
       const prot = this.getProtectionSnapshot();
-      const gScale = this.state === 'launched' ? prot.gravityScale : 1.0;
+      const gScale =
+        this.state === 'launched'
+          ? this.ultimateHoldFrames > 0
+            ? 1.0
+            : prot.gravityScale
+          : 1.0;
       this.vel.z -= BASE_GRAVITY * gScale;
     }
 
@@ -327,5 +497,113 @@ export class Fighter {
     if (isActuallyMoving) {
       this.walkAnimPhase += 0.24 * this.visualWalkBlend;
     }
+  }
+
+  public saveState(): FighterSnapshot {
+    return {
+      scrollId: this.scrollId,
+      pos: { x: this.pos.x, y: this.pos.y, z: this.pos.z },
+      prevPos: { x: this.prevPos.x, y: this.prevPos.y, z: this.prevPos.z },
+      vel: { x: this.vel.x, y: this.vel.y, z: this.vel.z },
+      facing: this.facing,
+      hp: this.hp,
+      trailHp: this.trailHp,
+      trailHoldFrames: this.trailHoldFrames,
+      chakraDots: this.chakraDots,
+      subCooldown: this.subCooldown,
+      quickWakeupCooldown: this.quickWakeupCooldown,
+      skill1Cooldown: this.skill1Cooldown,
+      skill2Cooldown: this.skill2Cooldown,
+      scrollCooldown: this.scrollCooldown,
+      state: this.state,
+      stateFrame: this.stateFrame,
+      hitstunDuration: this.hitstunDuration,
+      unsubstitutableFrames: this.unsubstitutableFrames,
+      knockdownKind: this.knockdownKind,
+      pendingKnockdown: this.pendingKnockdown,
+      knockdownProtected: this.knockdownProtected,
+      knockdownInstanceId: this.knockdownInstanceId,
+      wakeupKind: this.wakeupKind,
+      quickWakeupDir: { x: this.quickWakeupDir.x, y: this.quickWakeupDir.y },
+      invulnFromWakeup: this.invulnFromWakeup,
+      ultimateHoldFrames: this.ultimateHoldFrames,
+      currentActionId: this.currentAction ? this.currentAction.id : null,
+      currentActionCastId: this.currentActionCastId,
+      actionGrantedDot: this.actionGrantedDot,
+      hitRegistry: Array.from(this.hitRegistry.entries()),
+      invulnFrames: this.invulnFrames,
+      superArmorFrames: this.superArmorFrames,
+      flashWhiteFrames: this.flashWhiteFrames,
+      hitShakeFrames: this.hitShakeFrames,
+      walkAnimPhase: this.walkAnimPhase,
+      visualWalkBlend: this.visualWalkBlend,
+      afterimages: this.afterimages.map((g) => ({ ...g })),
+      comboHitsTaken: this.comboHitsTaken,
+      comboDamageTaken: this.comboDamageTaken,
+      otgDamageTaken: this.otgDamageTaken,
+      otgPickupCount: this.otgPickupCount,
+      knockdownCount: this.knockdownCount,
+      groundHitstunHits: this.groundHitstunHits,
+      wasOtgThisAirborne: this.wasOtgThisAirborne,
+      protectionLevel: this.protectionLevel,
+      activeComboCount: this.activeComboCount,
+      activeComboDamage: this.activeComboDamage,
+      comboDisplayTimer: this.comboDisplayTimer,
+      immortalUsedThisRound: this.immortalUsedThisRound,
+      tarotCycleIndex: this.tarotCycleIndex,
+    };
+  }
+
+  public loadState(s: FighterSnapshot): void {
+    this.scrollId = s.scrollId;
+    this.pos = { x: s.pos.x, y: s.pos.y, z: s.pos.z };
+    this.prevPos = { x: s.prevPos.x, y: s.prevPos.y, z: s.prevPos.z };
+    this.vel = { x: s.vel.x, y: s.vel.y, z: s.vel.z };
+    this.facing = s.facing;
+    this.hp = s.hp;
+    this.trailHp = s.trailHp;
+    this.trailHoldFrames = s.trailHoldFrames;
+    this.chakraDots = s.chakraDots;
+    this.subCooldown = s.subCooldown;
+    this.quickWakeupCooldown = s.quickWakeupCooldown;
+    this.skill1Cooldown = s.skill1Cooldown;
+    this.skill2Cooldown = s.skill2Cooldown;
+    this.scrollCooldown = s.scrollCooldown;
+    this.state = s.state;
+    this.stateFrame = s.stateFrame;
+    this.hitstunDuration = s.hitstunDuration;
+    this.unsubstitutableFrames = s.unsubstitutableFrames;
+    this.knockdownKind = s.knockdownKind;
+    this.pendingKnockdown = s.pendingKnockdown;
+    this.knockdownProtected = s.knockdownProtected;
+    this.knockdownInstanceId = s.knockdownInstanceId;
+    this.wakeupKind = s.wakeupKind;
+    this.quickWakeupDir = { x: s.quickWakeupDir.x, y: s.quickWakeupDir.y };
+    this.invulnFromWakeup = s.invulnFromWakeup;
+    this.ultimateHoldFrames = s.ultimateHoldFrames;
+    this.currentAction = s.currentActionId ? this.def.actions[s.currentActionId] : null;
+    this.currentActionCastId = s.currentActionCastId;
+    this.actionGrantedDot = s.actionGrantedDot;
+    this.hitRegistry = new Map(s.hitRegistry);
+    this.invulnFrames = s.invulnFrames;
+    this.superArmorFrames = s.superArmorFrames;
+    this.flashWhiteFrames = s.flashWhiteFrames;
+    this.hitShakeFrames = s.hitShakeFrames;
+    this.walkAnimPhase = s.walkAnimPhase;
+    this.visualWalkBlend = s.visualWalkBlend;
+    this.afterimages = s.afterimages.map((g) => ({ ...g }));
+    this.comboHitsTaken = s.comboHitsTaken;
+    this.comboDamageTaken = s.comboDamageTaken;
+    this.otgDamageTaken = s.otgDamageTaken;
+    this.otgPickupCount = s.otgPickupCount;
+    this.knockdownCount = s.knockdownCount;
+    this.groundHitstunHits = s.groundHitstunHits;
+    this.wasOtgThisAirborne = s.wasOtgThisAirborne;
+    this.protectionLevel = s.protectionLevel;
+    this.activeComboCount = s.activeComboCount;
+    this.activeComboDamage = s.activeComboDamage;
+    this.comboDisplayTimer = s.comboDisplayTimer;
+    this.immortalUsedThisRound = s.immortalUsedThisRound;
+    this.tarotCycleIndex = s.tarotCycleIndex;
   }
 }

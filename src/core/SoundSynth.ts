@@ -8,7 +8,7 @@ class SoundSynth {
   }
 
   private ensureCtx(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
@@ -314,6 +314,390 @@ class SoundSynth {
     lfo.start(now);
     osc.stop(now + dur + 0.02);
     lfo.stop(now + dur + 0.02);
+  }
+
+  /** Sci-fi Gundam funnel lock-on chime + triple plasma volley for 七言六方's 「六方浮游炮阵」 */
+  public playMechaFunnels(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [0, 0.06, 0.12].forEach((offset, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      const base = 660 + idx * 220;
+      osc.frequency.setValueAtTime(base, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.65, now + offset + 0.055);
+      gain.gain.setValueAtTime(0.11, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.09);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.095);
+    });
+  }
+
+  /** Resonant Gundam V-fin visor beam laser roar for 七言六方's 「高达墨镜激光冲」 */
+  public playMechaBeam(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const sub = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.34);
+
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(190, now);
+    sub.frequency.exponentialRampToValueAtTime(58, now + 0.34);
+
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    osc.connect(gain);
+    sub.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    sub.start(now);
+    osc.stop(now + 0.38);
+    sub.stop(now + 0.38);
+  }
+
+  /** Rolling commuter suitcase rumble + clack for 老不死's 「早高峰拉杆箱冲锋」 */
+  public playSuitcaseRoll(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(85, now + 0.34);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.38);
+  }
+
+  /** Refreshing ice-clink + espresso power-up chime for 老不死's 「冰美式续命爆」 */
+  public playCoffeeBoost(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.045);
+      gain.gain.setValueAtTime(0.15, now + idx * 0.045);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.045);
+      osc.stop(now + idx * 0.045 + 0.15);
+    });
+  }
+
+  /** Shanghai Metro Line 2 express train horn for 老不死's Ultimate! */
+  public playMetroHorn(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [277.18, 349.23, 415.3].forEach((freq) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.linearRampToValueAtTime(freq * 0.96, now + 0.55);
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(0.12, now + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.6);
+    });
+  }
+
+  /** Iconic office punch-card "嘀——打卡复活!" chime for 老不死's once-per-round survive passive! */
+  public playImmortalPunchCard(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [880, 1174.66, 1760].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + idx * 0.08;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.24, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  /** Crisp icy Tarot card flick for 冷锋's 「冷锋三连飞牌」 */
+  public playTarotFlip(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [1318.5, 1760, 2349.3].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.035;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.35, t + 0.06);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+  }
+
+  /** Dramatic thunderbolt + mystic bell for 冷锋's 「塔罗·高塔」 */
+  public playTarotTower(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const bell = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    bell.type = 'sine';
+    bell.frequency.setValueAtTime(1046.5, now);
+    bell.frequency.exponentialRampToValueAtTime(523.25, now + 0.28);
+    bGain.gain.setValueAtTime(0.18, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    bell.connect(bGain);
+    bGain.connect(ctx.destination);
+    bell.start(now);
+    bell.stop(now + 0.32);
+
+    const bolt = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    bolt.type = 'sawtooth';
+    bolt.frequency.setValueAtTime(320, now + 0.06);
+    bolt.frequency.exponentialRampToValueAtTime(52, now + 0.32);
+    tGain.gain.setValueAtTime(0.26, now + 0.06);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    bolt.connect(tGain);
+    tGain.connect(ctx.destination);
+    bolt.start(now + 0.06);
+    bolt.stop(now + 0.36);
+  }
+
+  /** Ethereal shimmering crescent harp chord for 冷锋's 「塔罗·月亮」 */
+  public playTarotMoon(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [587.33, 739.99, 880, 1174.66, 1479.98].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + idx * 0.04;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+
+  /** Celestial clockwork spin chime for 冷锋's 「塔罗·命运之轮」 */
+  public playTarotWheel(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [440, 659.25, 880, 1318.5].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.045;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, t + 0.14);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.19);
+    });
+  }
+
+  /** Ground knockdown impact thud (+ crystalline shield chime when 倒地保护 triggers!) */
+  public playKnockdown(heavy = false, isProtected = false): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const thud = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(heavy ? 125 : 150, now);
+    thud.frequency.exponentialRampToValueAtTime(34, now + (heavy ? 0.16 : 0.11));
+    tGain.gain.setValueAtTime(heavy ? 0.28 : 0.19, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.17 : 0.12));
+    thud.connect(tGain);
+    tGain.connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + (heavy ? 0.18 : 0.13));
+
+    if (isProtected) {
+      // Bright cyan protective shield shimmer
+      [659.25, 987.77, 1318.5].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        const t = now + idx * 0.03;
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.13, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.19);
+      });
+    }
+  }
+
+  /** Agile spring/roll recovery swoosh for 快速起身 (Quick Wakeup)! */
+  public playQuickWakeup(directional = false): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(directional ? 260 : 310, now);
+    osc.frequency.exponentialRampToValueAtTime(directional ? 820 : 940, now + 0.095);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+
+    const snap = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    snap.type = 'sine';
+    snap.frequency.setValueAtTime(directional ? 620 : 740, now + 0.04);
+    snap.frequency.exponentialRampToValueAtTime(1180, now + 0.11);
+    sGain.gain.setValueAtTime(0.1, now + 0.04);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    snap.connect(sGain);
+    sGain.connect(ctx.destination);
+    snap.start(now + 0.04);
+    snap.stop(now + 0.14);
+  }
+
+  /** Juicy bouncy citrus pop for 小梅's 「鲜榨脐橙连环弹」 */
+  public playOrangePop(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [0, 0.08].forEach((offset, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(idx === 0 ? 310 : 390, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(idx === 0 ? 780 : 940, now + offset + 0.07);
+      gain.gain.setValueAtTime(0.18, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.12);
+    });
+  }
+
+  /** Eerie crystalline eclipse bell + shadow slice for 小梅's 「白夜行」 */
+  public playWhiteNight(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [659.25, 783.99, 987.77].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.04;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.88, t + 0.28);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.32);
+    });
+  }
+
+  /** Swelling heavenly ascension chord for 小梅's 「肖申克的救赎」 sky flight! */
+  public playShawshankAscend(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [261.63, 329.63, 392.0, 523.25].forEach((freq) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.5, now + 0.55);
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.64);
+    });
+  }
+
+  /** Massive thunderous freedom crater impact when 小梅 lands from the sky! */
+  public playShawshankLand(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const sub = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(220, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.42);
+    sGain.gain.setValueAtTime(0.36, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    sub.connect(sGain);
+    sGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.47);
   }
 
   public playKO(): void {

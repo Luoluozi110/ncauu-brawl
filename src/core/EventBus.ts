@@ -44,6 +44,30 @@ export interface CombatEvents {
     accent: 'yellow' | 'cyan' | 'red' | 'pink' | 'amber';
     slot: 0 | 1;
   };
+  heal: {
+    slot: 0 | 1;
+    amount: number;
+    x: number;
+    y: number;
+    z: number;
+    isRevive?: boolean;
+  };
+  knockdown: {
+    slot: 0 | 1;
+    x: number;
+    y: number;
+    kind: 'soft' | 'hard';
+    isProtected: boolean;
+  };
+  quick_wakeup: {
+    slot: 0 | 1;
+    x: number;
+    y: number;
+    dirX: number;
+    dirY: number;
+    directional: boolean;
+    fromProtected: boolean;
+  };
   ko: {
     winnerSlot: 0 | 1;
     loserSlot: 0 | 1;
@@ -60,6 +84,7 @@ type Listener<T> = (payload: T) => void;
 export class EventBus {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private listeners = new Map<keyof CombatEvents, Set<Listener<any>>>();
+  public muted = false;
 
   on<K extends keyof CombatEvents>(event: K, fn: Listener<CombatEvents[K]>): () => void {
     let set = this.listeners.get(event);
@@ -72,6 +97,7 @@ export class EventBus {
   }
 
   emit<K extends keyof CombatEvents>(event: K, payload: CombatEvents[K]): void {
+    if (this.muted) return;
     this.listeners.get(event)?.forEach((fn) => fn(payload));
   }
 

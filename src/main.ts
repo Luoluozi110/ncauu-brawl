@@ -3,6 +3,7 @@ import { GameLoop } from './core/GameLoop';
 import { InputManager } from './core/InputManager';
 import { sound } from './core/SoundSynth';
 import { BattleSimulation } from './combat/BattleSimulation';
+import { OnlineClient } from './net/OnlineClient';
 import { AssetLoader } from './render/AssetLoader';
 import { BattleRenderer } from './render/BattleRenderer';
 import { GameUI } from './ui/GameUI';
@@ -91,8 +92,8 @@ async function bootstrap(): Promise<void> {
   const input = new InputManager();
   const sim = new BattleSimulation(input, {
     mode: 'pve',
-    p1FighterId: 'canele_duelist',    // 凛凛
-    p2FighterId: 'scholar_puppeteer', // 猪猪糖
+    p1FighterId: 'shawshank_citrus', // 小梅
+    p2FighterId: 'tarot_mystic',     // 冷锋
     p1Scroll: 'earth_slam',
     p2Scroll: 'super_armor',
     aiDifficulty: 'normal',
@@ -101,20 +102,32 @@ async function bootstrap(): Promise<void> {
   const renderer = new BattleRenderer(canvas, assets);
   renderer.bindEvents(sim);
 
-  const ui = new GameUI(uiStage, controlsRoot, portraitGuard, sim, renderer, input);
+  const online = new OnlineClient(sim, input);
+  const ui = new GameUI(uiStage, controlsRoot, portraitGuard, sim, renderer, input, online);
 
   const loop = new GameLoop(
     () => {
       const portraitBlocked =
         app.classList.contains('is-portrait') &&
         portraitGuard.classList.contains('blocking');
-      const modalOpen =
-        document.getElementById('lobby-modal')?.classList.contains('open') ||
-        document.getElementById('finish-overlay')?.classList.contains('open') ||
-        portraitBlocked;
-      if (!modalOpen) {
-        sim.tick();
-        renderer.stepEffects(sim);
+      const lobbyOpen = Boolean(document.getElementById('lobby-modal')?.classList.contains('open'));
+      const finishOpen = Boolean(
+        document.getElementById('finish-overlay')?.classList.contains('open')
+      );
+
+      if (sim.mode === 'online' && online.isOnlineSessionDrivingBattle()) {
+        if (!lobbyOpen) {
+          const stepped = online.tickBattleFrame();
+          if (stepped) {
+            renderer.stepEffects(sim);
+          }
+        }
+      } else {
+        const modalOpen = lobbyOpen || finishOpen || portraitBlocked;
+        if (!modalOpen) {
+          sim.tick();
+          renderer.stepEffects(sim);
+        }
       }
       ui.update();
     },
@@ -128,6 +141,7 @@ async function bootstrap(): Promise<void> {
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
       loop.stop();
+      online.destroy();
       input.destroy();
       ui.destroy();
       cleanupLayout();

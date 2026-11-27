@@ -1,5 +1,5 @@
 import { ActionButton } from '../core/InputManager';
-import { LANE_MAX_Y, LANE_MIN_Y } from '../core/Space25D';
+import { LANE_MAX_Y, LANE_MIN_Y, STAGE_MAX_X, STAGE_MIN_X } from '../core/Space25D';
 import { Fighter } from '../combat/Fighter';
 
 export type AIDifficulty = 'easy' | 'normal' | 'master';
@@ -12,6 +12,8 @@ interface AIProfile {
   subMinHits: number;
   subDamageRatio: number;
   subChance: number;
+  quickWakeupChance: number;
+  quickWakeupRollChance: number;
   comboContinueChance: number;
   comboRespectRedProt: boolean;
   comboCancelUltChance: number;
@@ -33,6 +35,8 @@ const AI_PROFILES: Record<AIDifficulty, AIProfile> = {
     subMinHits: 4,
     subDamageRatio: 0.22,
     subChance: 0.16,
+    quickWakeupChance: 0.25,
+    quickWakeupRollChance: 0.3,
     comboContinueChance: 0.58,
     comboRespectRedProt: false,
     comboCancelUltChance: 0,
@@ -52,6 +56,8 @@ const AI_PROFILES: Record<AIDifficulty, AIProfile> = {
     subMinHits: 4,
     subDamageRatio: 0.18,
     subChance: 0.28,
+    quickWakeupChance: 0.6,
+    quickWakeupRollChance: 0.65,
     comboContinueChance: 0.78,
     comboRespectRedProt: true,
     comboCancelUltChance: 0.28,
@@ -71,6 +77,8 @@ const AI_PROFILES: Record<AIDifficulty, AIProfile> = {
     subMinHits: 3,
     subDamageRatio: 0.15,
     subChance: 0.38,
+    quickWakeupChance: 0.86,
+    quickWakeupRollChance: 0.88,
     comboContinueChance: 0.92,
     comboRespectRedProt: true,
     comboCancelUltChance: 0.65,
@@ -88,6 +96,7 @@ export class DuelAI {
   private decisionCooldown = 0;
   private subCheckTimer = 0;
   private lastComboDecisionCastId = -1;
+  private lastWakeupKnockdownId = -1;
   private strafeDirY: -1 | 0 | 1 = 1;
   private cachedMove: { dx: number; dy: number } = { dx: 0, dy: 0 };
 
@@ -106,6 +115,10 @@ export class DuelAI {
 
     if (self.state === 'ko' || enemy.state === 'ko') {
       return { dx: 0, dy: 0, press };
+    }
+
+    if (self.knockdownInstanceId === 0) {
+      this.lastWakeupKnockdownId = -1;
     }
 
     const profile = AI_PROFILES[this.difficulty];
@@ -132,6 +145,34 @@ export class DuelAI {
       }
     } else {
       this.subCheckTimer = Math.floor(profile.subCheckInterval * 0.6);
+    }
+
+    // 1.5 Quick Wakeup / Directional Roll Recovery (rolled once per knockdown instance!)
+    if (
+      self.canQuickWakeup() &&
+      self.knockdownInstanceId !== this.lastWakeupKnockdownId
+    ) {
+      this.lastWakeupKnockdownId = self.knockdownInstanceId;
+      const chance = self.knockdownProtected
+        ? Math.min(0.95, profile.quickWakeupChance + 0.24)
+        : profile.quickWakeupChance;
+      if (Math.random() < chance) {
+        press.push('attack');
+        let rollX = 0;
+        let rollY = 0;
+        if (Math.random() < profile.quickWakeupRollChance) {
+          const toEnemyX = enemy.pos.x >= self.pos.x ? 1 : -1;
+          const nearLeftCorner = self.pos.x < STAGE_MIN_X + 190;
+          const nearRightCorner = self.pos.x > STAGE_MAX_X - 190;
+          if (nearLeftCorner) rollX = 1;
+          else if (nearRightCorner) rollX = -1;
+          else rollX = -toEnemyX;
+
+          rollY = self.pos.y > (LANE_MIN_Y + LANE_MAX_Y) * 0.5 ? -0.75 : 0.75;
+        }
+        this.decisionCooldown = Math.max(this.decisionCooldown, 8);
+        return { dx: rollX, dy: rollY, press };
+      }
     }
 
     const distX = enemy.pos.x - self.pos.x;
@@ -185,9 +226,11 @@ export class DuelAI {
       return { ...this.cachedMove, press };
     }
 
-    // 2. Respect Red Protection / Invuln (scaled by difficulty)
+    // 2. Respect Red Protection / Knockdown Protection / Invuln (scaled by difficulty)
     if (
-      (enemy.protectionLevel === 'red' || enemy.invulnFrames > 8) &&
+      (enemy.protectionLevel === 'red' ||
+        enemy.knockdownProtected ||
+        enemy.invulnFrames > 8) &&
       Math.random() < profile.retreatOnInvulnChance
     ) {
       this.cachedMove = {
@@ -233,11 +276,44 @@ export class DuelAI {
     const isScreech = self.def.id === 'balloon_brawler';
     const isFlashStep = self.def.id === 'canele_duelist';
     const isDrillBurrow = self.def.id === 'drill_breaker';
+    const isVisorBeam = self.def.id === 'qiyan_mecha';
+    const isCoffeeHeal = self.def.id === 'shanghai_salaryman';
+    const isTarotDraw = self.def.id === 'tarot_mystic';
+    const isWhiteNight = self.def.id === 'shawshank_citrus';
     if (self.skill2Cooldown === 0 && enemy.invulnFrames === 0) {
+      if (
+        isWhiteNight &&
+        absX < 310 &&
+        absY < 86 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
+      if (
+        isTarotDraw &&
+        ((self.tarotCycleIndex % 3 === 1 && absX < 175 && absY < 90) ||
+          (self.tarotCycleIndex % 3 !== 1 && absX < 410 && absY < 95)) &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
       if (
         isScreech &&
         absX < 155 &&
         absY < 80 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
+      if (
+        isCoffeeHeal &&
+        ((absX < 165 && absY < 86) || (self.hp < self.def.maxHp * 0.65 && absX < 300)) &&
         Math.random() < profile.skill2Chance
       ) {
         press.push('skill2');
@@ -265,9 +341,23 @@ export class DuelAI {
         return { ...this.cachedMove, press };
       }
       if (
+        isVisorBeam &&
+        absX < 340 &&
+        absY < 62 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
+      if (
         !isScreech &&
+        !isCoffeeHeal &&
         !isFlashStep &&
         !isDrillBurrow &&
+        !isVisorBeam &&
+        !isTarotDraw &&
+        !isWhiteNight &&
         absX < 460 &&
         absY < 85 &&
         Math.random() < profile.skill2Chance
@@ -280,11 +370,20 @@ export class DuelAI {
 
     // 6. Skill 1 Engagement (includes OTG 扫地 when enemy is knocked down)
     const skill1RangeX =
-      self.def.id === 'canele_duelist' || self.def.id === 'drill_breaker' ? 355 : 300;
+      self.def.id === 'qiyan_mecha'
+        ? 435
+        : self.def.id === 'shanghai_salaryman' ||
+          self.def.id === 'tarot_mystic' ||
+          self.def.id === 'shawshank_citrus'
+        ? 405
+        : self.def.id === 'canele_duelist' || self.def.id === 'drill_breaker'
+        ? 355
+        : 300;
+    const skill1RangeY = self.def.id === 'qiyan_mecha' ? 84 : 58;
     if (
       self.skill1Cooldown === 0 &&
       absX < skill1RangeX &&
-      absY < 58 &&
+      absY < skill1RangeY &&
       enemy.state !== 'wakeup' &&
       enemy.invulnFrames === 0 &&
       Math.random() < profile.skill1Chance
