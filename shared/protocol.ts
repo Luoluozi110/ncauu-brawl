@@ -8,15 +8,28 @@ export const MAX_PREDICTION_FRAMES = 8;
 export const INPUT_REDUNDANCY_WINDOW = 8;
 export const CHECKSUM_INTERVAL_FRAMES = 30;
 export const DISCONNECT_GRACE_MS = 15_000;
+export const KOF_TEAM_SIZE = 3;
+export const DEFAULT_KOF_FALLBACK_FIGHTERS = [
+  'shawshank_citrus',
+  'tarot_mystic',
+  'canele_duelist',
+  'scholar_puppeteer',
+  'balloon_brawler',
+  'drill_breaker',
+  'qiyan_mecha',
+  'shanghai_salaryman',
+] as const;
 
 export type PlayerSlot = 0 | 1;
 export type RoomPhase = 'waiting' | 'select' | 'countdown' | 'playing' | 'finished';
+export type OnlineMatchFormat = 'single' | 'kof';
 
 export interface RoomPlayerState {
   playerId: string;
   slot: PlayerSlot;
   nickname: string;
   fighterId: string;
+  teamFighterIds: string[];
   scrollId: string;
   ready: boolean;
   rematchReady: boolean;
@@ -27,6 +40,7 @@ export interface RoomPlayerState {
 export interface RoomSnapshot {
   roomCode: string;
   phase: RoomPhase;
+  matchFormat: OnlineMatchFormat;
   matchId: number;
   hostSlot: PlayerSlot;
   inputDelay: number;
@@ -46,21 +60,26 @@ export interface HelloMessage {
 export interface CreateRoomMessage {
   type: 'create_room';
   fighterId: string;
+  teamFighterIds?: string[];
   scrollId: string;
   inputDelay?: number;
+  matchFormat?: OnlineMatchFormat;
 }
 
 export interface JoinRoomMessage {
   type: 'join_room';
   roomCode: string;
   fighterId: string;
+  teamFighterIds?: string[];
   scrollId: string;
 }
 
 export interface QuickMatchMessage {
   type: 'quick_match';
   fighterId: string;
+  teamFighterIds?: string[];
   scrollId: string;
+  matchFormat?: OnlineMatchFormat;
 }
 
 export interface CancelMatchMessage {
@@ -74,8 +93,10 @@ export interface LeaveRoomMessage {
 export interface UpdateLoadoutMessage {
   type: 'update_loadout';
   fighterId: string;
+  teamFighterIds?: string[];
   scrollId: string;
   inputDelay?: number;
+  matchFormat?: OnlineMatchFormat;
 }
 
 export interface SetReadyMessage {
@@ -163,17 +184,21 @@ export interface QueueStatusMessage {
   inQueue: boolean;
   queueSize: number;
   waitMs: number;
+  matchFormat?: OnlineMatchFormat;
 }
 
 export interface MatchStartMessage {
   type: 'match_start';
   roomCode: string;
   matchId: number;
+  matchFormat: OnlineMatchFormat;
   startAtServerTime: number;
   countdownMs: number;
   inputDelay: number;
   p1FighterId: string;
   p2FighterId: string;
+  p1TeamFighterIds: string[];
+  p2TeamFighterIds: string[];
   p1Scroll: string;
   p2Scroll: string;
 }
@@ -258,4 +283,8 @@ export function sanitizeRoomCode(raw: unknown): string {
 export function clampInputDelay(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_INPUT_DELAY;
   return Math.max(MIN_INPUT_DELAY, Math.min(MAX_INPUT_DELAY, Math.round(raw)));
+}
+
+export function sanitizeMatchFormat(raw: unknown): OnlineMatchFormat {
+  return raw === 'kof' ? 'kof' : 'single';
 }

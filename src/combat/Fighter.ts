@@ -32,6 +32,8 @@ export const QUICK_WAKEUP_INVULN_FRAMES = 22;
 export const WAKEUP_DURATION_FRAMES = 12;
 export const WAKEUP_INVULN_FRAMES = 34;
 export const PROTECTED_WAKEUP_INVULN_FRAMES = 38;
+export const NORMAL_RECOVERY_COOLDOWN_FRAMES = 12; // ~200ms spacing after ending/canceling a normal string
+export const NORMAL_FINISHER_COOLDOWN_FRAMES = 18; // ~300ms spacing after finishing 4A before restarting 1A
 export const BASE_GRAVITY = 0.7;
 
 export interface AfterimageGhost {
@@ -46,6 +48,7 @@ export interface AfterimageGhost {
 }
 
 export interface FighterSnapshot {
+  fighterId: string;
   scrollId: SecretScrollId;
   pos: Vec3;
   prevPos: Vec3;
@@ -60,6 +63,7 @@ export interface FighterSnapshot {
   skill1Cooldown: number;
   skill2Cooldown: number;
   scrollCooldown: number;
+  attackCooldown: number;
   state: FighterStateKind;
   stateFrame: number;
   hitstunDuration: number;
@@ -118,6 +122,7 @@ export class Fighter {
   public skill1Cooldown = 0;
   public skill2Cooldown = 0;
   public scrollCooldown = 0;
+  public attackCooldown = 0;
 
   public state: FighterStateKind = 'idle';
   public stateFrame = 0;
@@ -220,6 +225,7 @@ export class Fighter {
     this.skill1Cooldown = 0;
     this.skill2Cooldown = 0;
     this.scrollCooldown = 0;
+    this.attackCooldown = 0;
     this.state = 'idle';
     this.stateFrame = 0;
     this.hitstunDuration = 0;
@@ -265,10 +271,10 @@ export class Fighter {
 
   public getProtectionSnapshot(): ProtectionSnapshot {
     const ratio = this.comboDamageTaken / this.def.maxHp;
-    if (ratio >= 0.3 || this.comboHitsTaken >= 10) {
+    if (ratio >= 0.25 || this.comboHitsTaken >= 8) {
       return { level: 'red', gravityScale: 2.35, damageScale: 0.55, launchScale: 0.58 };
     }
-    if (ratio >= 0.18 || this.comboHitsTaken >= 6) {
+    if (ratio >= 0.15 || this.comboHitsTaken >= 5) {
       return { level: 'yellow', gravityScale: 1.55, damageScale: 0.78, launchScale: 0.8 };
     }
     return { level: 'none', gravityScale: 1.0, damageScale: 1.0, launchScale: 1.0 };
@@ -328,6 +334,7 @@ export class Fighter {
     const act = this.def.actions[actionType];
     if (!act) return false;
 
+    if (actionType === 'attack1' && this.attackCooldown > 0) return false;
     if (actionType === 'skill1' && this.skill1Cooldown > 0) return false;
     if (actionType === 'skill2' && this.skill2Cooldown > 0) return false;
     if (actionType === 'scroll' && this.scrollCooldown > 0) return false;
@@ -401,8 +408,16 @@ export class Fighter {
       case 'knockdown':
       case 'ko':
         return 'knockdown';
-      case 'action':
-        return this.currentAction?.pose ?? 'attack';
+      case 'action': {
+        const act = this.currentAction;
+        if (act && act.id.startsWith('attack')) {
+          const firstHb = act.hitboxes[0];
+          if (firstHb && this.stateFrame < Math.max(1, firstHb.startFrame - 1)) {
+            return 'idle';
+          }
+        }
+        return act?.pose ?? 'attack';
+      }
     }
   }
 
@@ -421,6 +436,9 @@ export class Fighter {
       if (this.skill2Cooldown > 0) this.skill2Cooldown--;
       if (this.scrollCooldown > 0) this.scrollCooldown--;
     }
+
+    // Normal-attack re-entry cooldown always ticks identically (including training mode)
+    if (this.attackCooldown > 0) this.attackCooldown--;
 
     if (this.invulnFrames > 0) {
       this.invulnFrames--;
@@ -501,6 +519,7 @@ export class Fighter {
 
   public saveState(): FighterSnapshot {
     return {
+      fighterId: this.def.id,
       scrollId: this.scrollId,
       pos: { x: this.pos.x, y: this.pos.y, z: this.pos.z },
       prevPos: { x: this.prevPos.x, y: this.prevPos.y, z: this.prevPos.z },
@@ -515,6 +534,7 @@ export class Fighter {
       skill1Cooldown: this.skill1Cooldown,
       skill2Cooldown: this.skill2Cooldown,
       scrollCooldown: this.scrollCooldown,
+      attackCooldown: this.attackCooldown,
       state: this.state,
       stateFrame: this.stateFrame,
       hitstunDuration: this.hitstunDuration,
@@ -569,6 +589,7 @@ export class Fighter {
     this.skill1Cooldown = s.skill1Cooldown;
     this.skill2Cooldown = s.skill2Cooldown;
     this.scrollCooldown = s.scrollCooldown;
+    this.attackCooldown = s.attackCooldown;
     this.state = s.state;
     this.stateFrame = s.stateFrame;
     this.hitstunDuration = s.hitstunDuration;

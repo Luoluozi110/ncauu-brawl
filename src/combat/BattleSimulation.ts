@@ -17,6 +17,8 @@ import {
   FighterSnapshot,
   KNOCKDOWN_LANDING_GRACE_FRAMES,
   KNOCKDOWN_PROTECTED_DURATION_FRAMES,
+  NORMAL_FINISHER_COOLDOWN_FRAMES,
+  NORMAL_RECOVERY_COOLDOWN_FRAMES,
   PROTECTED_WAKEUP_INVULN_FRAMES,
   QUICK_WAKEUP_COOLDOWN_FRAMES,
   QUICK_WAKEUP_DURATION_FRAMES,
@@ -34,10 +36,25 @@ import {
   spawnProjectilesForSpec,
   tickProjectile,
 } from './Projectile';
-import { FIGHTER_ROSTER } from '../fighters/roster';
+import { FIGHTER_LIST, FIGHTER_ROSTER } from '../fighters/roster';
 import { HitboxSpec, SecretScrollId } from './types';
 
 export type BattleMode = 'pve' | 'pvp' | 'training' | 'online';
+export type MatchFormat = 'single' | 'kof';
+export type KofPhase = 'fighting' | 'ko_pause' | 'round_intro';
+
+export const KOF_TEAM_SIZE = 3;
+export const KOF_KO_PAUSE_FRAMES = 108;
+export const KOF_ROUND_INTRO_FRAMES = 72;
+export const KOF_VICTORY_HEAL_RATIO = 0.15;
+
+export interface KofPendingNext {
+  winnerSlot: 0 | 1 | 'draw';
+  survivorHpBefore: number;
+  healAmount: number;
+  byTimeOver: boolean;
+  byUltimate: boolean;
+}
 
 export interface DecoyEffect {
   x: number;
@@ -51,13 +68,20 @@ export interface DecoyEffect {
     | 'hexa_cube'
     | 'coffee_badge'
     | 'tarot_card'
-    | 'navel_orange';
+    | 'navel_orange'
+    | 'cos_mic_stand'
+    | 'berry_sock_glove'
+    | 'sago_cup_cam'
+    | 'turbo_pancake_cone';
 }
 
 export interface BattleConfig {
   mode: BattleMode;
+  matchFormat?: MatchFormat;
   p1FighterId: string;
   p2FighterId: string;
+  p1Team?: string[];
+  p2Team?: string[];
   p1Scroll: SecretScrollId;
   p2Scroll: SecretScrollId;
   aiDifficulty: AIDifficulty;
@@ -74,6 +98,13 @@ export interface SimulationSnapshot {
   roundOver: boolean;
   winnerSlot: 0 | 1 | 'draw' | null;
   lastKoEvent: CombatEvents['ko'] | null;
+  matchFormat: MatchFormat;
+  teamRosters: [string[], string[]];
+  teamEliminated: [number, number];
+  kofRoundNumber: number;
+  kofPhase: KofPhase;
+  kofPhaseTimer: number;
+  kofPendingNext: KofPendingNext | null;
   grantedProjectileCastGroups: string[];
   hitProjectileCastGroups: string[];
   nextProjectileCastGroup: number;
@@ -109,6 +140,13 @@ export class BattleSimulation {
   public decoys: DecoyEffect[] = [];
 
   public mode: BattleMode;
+  public matchFormat: MatchFormat = 'single';
+  public teamRosters: [string[], string[]];
+  public teamEliminated: [number, number] = [0, 0];
+  public kofRoundNumber = 1;
+  public kofPhase: KofPhase = 'fighting';
+  public kofPhaseTimer = 0;
+  public kofPendingNext: KofPendingNext | null = null;
   public ai: DuelAI;
   public infiniteTraining = false;
 
@@ -134,16 +172,67 @@ export class BattleSimulation {
 
   private readonly allocProjectileId = (): number => this.nextProjectileId++;
 
+  private get isCombatActive(): boolean {
+    return !this.roundOver && this.kofPhase === 'fighting';
+  }
+
+  private static normalizeTeam(
+    format: MatchFormat,
+    rawTeam: string[] | undefined,
+    primaryId: string,
+    fallbackId: string
+  ): string[] {
+    const resolveId = (id: string | undefined, fallback: string) =>
+      id && FIGHTER_ROSTER[id] ? id : FIGHTER_ROSTER[fallback] ? fallback : 'scholar_puppeteer';
+    const lead = resolveId(primaryId, fallbackId);
+    if (format !== 'kof') {
+      return [lead];
+    }
+    // Single-side team must have KOF_TEAM_SIZE distinct fighters (cross-side duplicates allowed)
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (id: string | undefined) => {
+      if (out.length >= KOF_TEAM_SIZE || !id || !FIGHTER_ROSTER[id] || seen.has(id)) return;
+      seen.add(id);
+      out.push(id);
+    };
+    if (rawTeam) {
+      for (const id of rawTeam) {
+        pushUnique(id);
+      }
+    }
+    pushUnique(lead);
+    for (const def of FIGHTER_LIST) {
+      pushUnique(def.id);
+    }
+    return out;
+  }
+
   constructor(
     public readonly input: InputManager,
     public config: BattleConfig
   ) {
     this.mode = config.mode;
+    this.matchFormat = config.matchFormat === 'kof' ? 'kof' : 'single';
     this.ai = new DuelAI(config.aiDifficulty);
     this.infiniteTraining = config.mode === 'training';
 
-    const def1 = FIGHTER_ROSTER[config.p1FighterId] ?? FIGHTER_ROSTER.scholar_puppeteer;
-    const def2 = FIGHTER_ROSTER[config.p2FighterId] ?? FIGHTER_ROSTER.balloon_brawler;
+    const p1Team = BattleSimulation.normalizeTeam(
+      this.matchFormat,
+      config.p1Team,
+      config.p1FighterId,
+      'scholar_puppeteer'
+    );
+    const p2Team = BattleSimulation.normalizeTeam(
+      this.matchFormat,
+      config.p2Team,
+      config.p2FighterId,
+      'balloon_brawler'
+    );
+    this.teamRosters = [p1Team, p2Team];
+
+    const def1 = FIGHTER_ROSTER[p1Team[0]] ?? FIGHTER_ROSTER.scholar_puppeteer;
+    const def2 = FIGHTER_ROSTER[p2Team[0]] ?? FIGHTER_ROSTER.balloon_brawler;
 
     this.fighters = [
       new Fighter(0, def1, config.p1Scroll, STAGE_WIDTH * 0.5 - 240, LANE_CENTER_Y + 12),
@@ -153,17 +242,49 @@ export class BattleSimulation {
 
   public restartMatch(newConfig?: Partial<BattleConfig>): void {
     if (newConfig) {
-      this.config = { ...this.config, ...newConfig };
+      const nextMode = newConfig.mode ?? this.config.mode;
+      const nextFormat: MatchFormat =
+        newConfig.matchFormat ??
+        (newConfig.mode && newConfig.mode !== 'online'
+          ? 'single'
+          : this.config.matchFormat ?? 'single');
+      this.config = {
+        ...this.config,
+        ...newConfig,
+        mode: nextMode,
+        matchFormat: nextFormat,
+      };
       this.mode = this.config.mode;
+      this.matchFormat = nextFormat;
       this.ai.difficulty = this.config.aiDifficulty;
       this.infiniteTraining = this.mode === 'training';
-      this.fighters[0].def =
-        FIGHTER_ROSTER[this.config.p1FighterId] ?? FIGHTER_ROSTER.scholar_puppeteer;
-      this.fighters[1].def =
-        FIGHTER_ROSTER[this.config.p2FighterId] ?? FIGHTER_ROSTER.balloon_brawler;
+      const p1Team = BattleSimulation.normalizeTeam(
+        this.matchFormat,
+        this.config.p1Team,
+        this.config.p1FighterId,
+        'scholar_puppeteer'
+      );
+      const p2Team = BattleSimulation.normalizeTeam(
+        this.matchFormat,
+        this.config.p2Team,
+        this.config.p2FighterId,
+        'balloon_brawler'
+      );
+      this.teamRosters = [p1Team, p2Team];
       this.fighters[0].scrollId = this.config.p1Scroll;
       this.fighters[1].scrollId = this.config.p2Scroll;
     }
+
+    this.fighters[0].def =
+      FIGHTER_ROSTER[this.teamRosters[0][0]] ?? FIGHTER_ROSTER.scholar_puppeteer;
+    this.fighters[1].def =
+      FIGHTER_ROSTER[this.teamRosters[1][0]] ?? FIGHTER_ROSTER.balloon_brawler;
+
+    this.teamEliminated = [0, 0];
+    this.kofRoundNumber = 1;
+    this.kofPhase = 'fighting';
+    this.kofPhaseTimer = 0;
+    this.kofPendingNext = null;
 
     this.fighters[0].resetForRound(STAGE_WIDTH * 0.5 - 240, LANE_CENTER_Y + 12);
     this.fighters[1].resetForRound(STAGE_WIDTH * 0.5 + 240, LANE_CENTER_Y - 12);
@@ -211,6 +332,54 @@ export class BattleSimulation {
     try {
       this.simTick++;
 
+      // KOF inter-round intro freeze: fighters stand poised at neutral before FIGHT!
+      if (this.kofPhase === 'round_intro') {
+        if (packedOverride) {
+          this.input.tickSlotFromPacked(0, packedOverride[0]);
+          this.input.tickSlotFromPacked(1, packedOverride[1]);
+        } else {
+          this.input.tickSlot(0);
+          this.input.tickSlot(1, { dx: 0, dy: 0, press: [] });
+        }
+        this.input.clearBuffer(0);
+        this.input.clearBuffer(1);
+        this.fighters[0].capturePrevPosition();
+        this.fighters[1].capturePrevPosition();
+
+        if (this.kofPhaseTimer > 0) {
+          this.kofPhaseTimer--;
+        }
+        if (this.kofPhaseTimer <= 0) {
+          this.kofPhase = 'fighting';
+          this.kofPendingNext = null;
+          this.events.emit('callout', {
+            text: `ROUND ${this.kofRoundNumber}`,
+            subtext: 'FIGHT!',
+            accent: 'yellow',
+            slot: 0,
+          });
+        }
+        return;
+      }
+
+      // KOF post-KO dramatic pause countdown (1 tick = 1/60s exact, rollback-safe)
+      if (this.kofPhase === 'ko_pause') {
+        if (this.kofPhaseTimer > 0) {
+          this.kofPhaseTimer--;
+        }
+        if (this.kofPhaseTimer <= 0) {
+          if (packedOverride) {
+            this.input.tickSlotFromPacked(0, packedOverride[0]);
+            this.input.tickSlotFromPacked(1, packedOverride[1]);
+          } else {
+            this.input.tickSlot(0);
+            this.input.tickSlot(1, { dx: 0, dy: 0, press: [] });
+          }
+          this.beginNextKofRound();
+          return;
+        }
+      }
+
       if (this.koSlowmoFrames > 0) {
         this.koSlowmoFrames--;
         if (this.koSlowmoFrames % 3 !== 0) return;
@@ -244,8 +413,10 @@ export class BattleSimulation {
         // Still animate hit vibration and allow crisp Substitution escape during hitstop!
         if (this.fighters[0].hitShakeFrames > 0) this.fighters[0].hitShakeFrames--;
         if (this.fighters[1].hitShakeFrames > 0) this.fighters[1].hitShakeFrames--;
-        this.checkSubstitutionInput(0);
-        this.checkSubstitutionInput(1);
+        if (this.isCombatActive) {
+          this.checkSubstitutionInput(0);
+          this.checkSubstitutionInput(1);
+        }
         return;
       }
 
@@ -255,7 +426,7 @@ export class BattleSimulation {
 
       this.frameCount++;
 
-      if (!this.roundOver && this.mode !== 'training') {
+      if (this.isCombatActive && this.mode !== 'training') {
         if (this.roundTimerFrames > 0) {
           this.roundTimerFrames--;
           if (this.roundTimerFrames === 0) {
@@ -278,8 +449,21 @@ export class BattleSimulation {
         return d.age < d.maxAge;
       });
 
-      this.updateFighter(this.fighters[0], this.fighters[1], in0.dx, in0.dy, in0.held.attack);
-      this.updateFighter(this.fighters[1], this.fighters[0], in1.dx, in1.dy, in1.held.attack);
+      const allowControl = this.isCombatActive;
+      this.updateFighter(
+        this.fighters[0],
+        this.fighters[1],
+        allowControl ? in0.dx : 0,
+        allowControl ? in0.dy : 0,
+        allowControl ? in0.held.attack : false
+      );
+      this.updateFighter(
+        this.fighters[1],
+        this.fighters[0],
+        allowControl ? in1.dx : 0,
+        allowControl ? in1.dy : 0,
+        allowControl ? in1.held.attack : false
+      );
 
       this.resolveBodyPushbox();
 
@@ -304,6 +488,13 @@ export class BattleSimulation {
       roundOver: this.roundOver,
       winnerSlot: this.winnerSlot,
       lastKoEvent: this.lastKoEvent ? { ...this.lastKoEvent } : null,
+      matchFormat: this.matchFormat,
+      teamRosters: [[...this.teamRosters[0]], [...this.teamRosters[1]]],
+      teamEliminated: [this.teamEliminated[0], this.teamEliminated[1]],
+      kofRoundNumber: this.kofRoundNumber,
+      kofPhase: this.kofPhase,
+      kofPhaseTimer: this.kofPhaseTimer,
+      kofPendingNext: this.kofPendingNext ? { ...this.kofPendingNext } : null,
       grantedProjectileCastGroups: Array.from(this.grantedProjectileCastGroups),
       hitProjectileCastGroups: Array.from(this.hitProjectileCastGroups),
       nextProjectileCastGroup: this.nextProjectileCastGroup,
@@ -326,10 +517,19 @@ export class BattleSimulation {
     this.roundOver = snap.roundOver;
     this.winnerSlot = snap.winnerSlot;
     this.lastKoEvent = snap.lastKoEvent ? { ...snap.lastKoEvent } : null;
+    this.matchFormat = snap.matchFormat;
+    this.teamRosters = [[...snap.teamRosters[0]], [...snap.teamRosters[1]]];
+    this.teamEliminated = [snap.teamEliminated[0], snap.teamEliminated[1]];
+    this.kofRoundNumber = snap.kofRoundNumber;
+    this.kofPhase = snap.kofPhase;
+    this.kofPhaseTimer = snap.kofPhaseTimer;
+    this.kofPendingNext = snap.kofPendingNext ? { ...snap.kofPendingNext } : null;
     this.grantedProjectileCastGroups = new Set(snap.grantedProjectileCastGroups);
     this.hitProjectileCastGroups = new Set(snap.hitProjectileCastGroups);
     this.nextProjectileCastGroup = snap.nextProjectileCastGroup;
     this.nextProjectileId = snap.nextProjectileId;
+    this.fighters[0].def = FIGHTER_ROSTER[snap.fighters[0].fighterId] ?? this.fighters[0].def;
+    this.fighters[1].def = FIGHTER_ROSTER[snap.fighters[1].fighterId] ?? this.fighters[1].def;
     this.fighters[0].loadState(snap.fighters[0]);
     this.fighters[1].loadState(snap.fighters[1]);
     this.projectiles = snap.projectiles.map(cloneProjectile);
@@ -351,6 +551,12 @@ export class BattleSimulation {
     h = hashInt(h, this.koSlowmoFrames);
     h = hashInt(h, this.roundOver ? 1 : 0);
     h = hashInt(h, this.winnerSlot === 'draw' ? 2 : this.winnerSlot ?? -1);
+    h = hashString(h, this.matchFormat);
+    h = hashInt(h, this.teamEliminated[0]);
+    h = hashInt(h, this.teamEliminated[1]);
+    h = hashInt(h, this.kofRoundNumber);
+    h = hashString(h, this.kofPhase);
+    h = hashInt(h, this.kofPhaseTimer);
     h = hashInt(h, this.nextProjectileCastGroup);
     h = hashInt(h, this.nextProjectileId);
 
@@ -370,6 +576,7 @@ export class BattleSimulation {
       h = hashInt(h, f.skill1Cooldown);
       h = hashInt(h, f.skill2Cooldown);
       h = hashInt(h, f.scrollCooldown);
+      h = hashInt(h, f.attackCooldown);
       h = hashString(h, f.state);
       h = hashInt(h, f.stateFrame);
       h = hashString(h, f.currentAction?.id ?? '');
@@ -437,6 +644,14 @@ export class BattleSimulation {
             ? 'tarot_card'
             : f.def.id === 'shawshank_citrus'
             ? 'navel_orange'
+            : f.def.id === 'band_poet'
+            ? 'cos_mic_stand'
+            : f.def.id === 'berry_striker'
+            ? 'berry_sock_glove'
+            : f.def.id === 'sago_shutter'
+            ? 'sago_cup_cam'
+            : f.def.id === 'auto_secretary'
+            ? 'turbo_pancake_cone'
             : 'wood_log',
       });
 
@@ -452,6 +667,7 @@ export class BattleSimulation {
       f.state = 'substitute';
       f.stateFrame = 0;
       f.currentAction = null;
+      f.attackCooldown = 0;
       f.knockdownProtected = false;
       f.invulnFromWakeup = false;
       f.ultimateHoldFrames = 0;
@@ -521,7 +737,7 @@ export class BattleSimulation {
       return;
     }
 
-    if (this.checkSubstitutionInput(self.slot)) {
+    if (this.isCombatActive && this.checkSubstitutionInput(self.slot)) {
       return;
     }
 
@@ -537,8 +753,8 @@ export class BattleSimulation {
           self.facing = enemy.pos.x >= self.pos.x ? 1 : -1;
         }
 
-        if (!this.roundOver) {
-          if (this.tryConsumeActionInputs(self, enemy, dx, dy, holdingAttack)) break;
+        if (this.isCombatActive) {
+          if (this.tryConsumeActionInputs(self, enemy, dx, dy)) break;
         }
 
         if (dx !== 0 || dy !== 0) {
@@ -565,8 +781,8 @@ export class BattleSimulation {
 
       case 'substitute': {
         // Allow acting quickly right after substitute flash!
-        if (self.stateFrame >= 6 && !this.roundOver) {
-          if (this.tryConsumeActionInputs(self, enemy, dx, dy, holdingAttack)) break;
+        if (self.stateFrame >= 6 && this.isCombatActive) {
+          if (this.tryConsumeActionInputs(self, enemy, dx, dy)) break;
         }
         if (self.stateFrame >= 9) {
           self.state = 'idle';
@@ -577,6 +793,16 @@ export class BattleSimulation {
 
       case 'action': {
         const act = self.currentAction!;
+        const isNormal = act.id.startsWith('attack');
+        const isNormalFinisher = isNormal && !act.nextComboAction;
+
+        // Play swing whoosh right as startup wind-up releases into the active strike
+        if (isNormal && act.hitboxes.length > 0) {
+          const swingCueFrame = Math.max(1, act.hitboxes[0].startFrame - 1);
+          if (self.stateFrame === swingCueFrame) {
+            sound.playWhoosh();
+          }
+        }
 
         // Scripted forward lunge / jump + slick afterimages on fast rushes
         if (
@@ -848,6 +1074,78 @@ export class BattleSimulation {
                   accent: 'yellow',
                   slot: self.slot,
                 });
+              } else if (sp.kind === 'poetic_chord_wave') {
+                sound.playGuitarRiff();
+                this.events.emit('callout', {
+                  text: '诗经重金属!!',
+                  subtext: 'LITERARY RIFF WAVE',
+                  accent: 'cyan',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'livehouse_encore') {
+                sound.playBandEncore();
+                this.events.emit('callout', {
+                  text: '一辈子组乐队!!',
+                  subtext: 'LIVEHOUSE ENCORE',
+                  accent: 'pink',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'literary_live_finale') {
+                sound.playLiveFinale();
+              } else if (sp.kind === 'berry_knuckle_blast') {
+                sound.playBrawlerPunch();
+                this.events.emit('callout', {
+                  text: '铁拳崩山!!',
+                  subtext: 'IRON BERRY PUNCH',
+                  accent: 'pink',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'berry_tornado_kick') {
+                sound.playTornadoKick();
+                this.events.emit('callout', {
+                  text: '莓袜升龙踢!!',
+                  subtext: 'BERRY TORNADO KICK',
+                  accent: 'yellow',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'berry_brawler_rush') {
+                sound.playBrawlerRush();
+              } else if (sp.kind === 'sago_pearl_burst') {
+                sound.playSagoPop();
+                this.events.emit('callout', {
+                  text: '爆珠西米露!!',
+                  subtext: 'SAGO PEARL BURST',
+                  accent: 'amber',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'shutter_flash_freeze') {
+                sound.playCameraShutter();
+                this.events.emit('callout', {
+                  text: '咔嚓·定格!!',
+                  subtext: 'SHUTTER FLASH SNAP',
+                  accent: 'cyan',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'mango_sago_tsunami') {
+                sound.playSagoTsunami();
+              } else if (sp.kind === 'turbo_tire_launch') {
+                sound.playTurboSpool();
+                this.events.emit('callout', {
+                  text: '涡轮起压!!',
+                  subtext: 'TURBO BOOST LAUNCH',
+                  accent: 'cyan',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'korean_drift_surge') {
+                sound.playDriftScreech();
+                this.events.emit('callout', {
+                  text: '性能漂移!!',
+                  subtext: 'K-MOTORSPORT DRIFT',
+                  accent: 'pink',
+                  slot: self.slot,
+                });
+              } else if (sp.kind === 'secretary_n_supercar') {
+                sound.playSupercarRoar();
               } else if (sp.kind === 'drill_burrow') {
                 sound.playDrillRev(false);
                 this.events.emit('callout', {
@@ -866,22 +1164,26 @@ export class BattleSimulation {
         }
 
         // Reactive Cancel Rules:
-        // 1) Skills/Ultimate/Scroll can cancel Normal Attacks from frame 3 onward!
-        // 2) Next A-string step chains seamlessly on cancelWindowStart (tap OR hold J!).
-        // 3) Movement Walk-Cancel in final 4 recovery frames of normal attacks so zero end-lag feel!
-        if (!this.roundOver) {
+        // 1) Skills/Ultimate/Scroll can cancel Normal Attacks once active (on hit) or at cancelWindow (on whiff).
+        // 2) Next A-string step chains on cancelWindowStart (+3f delay on whiff to preserve punish gaps).
+        // 3) Movement Walk-Cancel allowed only on non-finisher normals after active frames, with normal re-entry CD.
+        if (this.isCombatActive) {
           if (this.tryCancelFromAction(self, enemy, dx, dy, holdingAttack)) {
             break;
           }
-          const isNormal = act.id.startsWith('attack');
+          const lastActiveEnd =
+            act.hitboxes.length > 0 ? act.hitboxes[act.hitboxes.length - 1].endFrame : 0;
+          const walkCancelStart = Math.max(act.totalFrames - 4, lastActiveEnd + 2);
           if (
             isNormal &&
-            self.stateFrame >= act.totalFrames - 4 &&
+            !isNormalFinisher &&
+            self.stateFrame >= walkCancelStart &&
             (dx !== 0 || dy !== 0)
           ) {
             self.state = 'walk';
             self.stateFrame = 0;
             self.currentAction = null;
+            self.attackCooldown = act.recoveryCooldownFrames ?? NORMAL_RECOVERY_COOLDOWN_FRAMES;
             self.facing = dx !== 0 ? (dx > 0 ? 1 : -1) : self.facing;
             self.vel.x = dx * self.def.walkSpeedX;
             self.vel.y = dy * self.def.walkSpeedY;
@@ -890,6 +1192,13 @@ export class BattleSimulation {
         }
 
         if (self.stateFrame >= act.totalFrames) {
+          if (isNormal) {
+            self.attackCooldown =
+              act.recoveryCooldownFrames ??
+              (isNormalFinisher
+                ? NORMAL_FINISHER_COOLDOWN_FRAMES
+                : NORMAL_RECOVERY_COOLDOWN_FRAMES);
+          }
           self.state = 'idle';
           self.stateFrame = 0;
           self.currentAction = null;
@@ -952,7 +1261,7 @@ export class BattleSimulation {
 
       case 'knockdown': {
         // Quick Wakeup (快速起身 / 方向翻滚受身): tap Attack (J/M) or Sub (when Sub unavailable) during window!
-        if (!this.roundOver && self.canQuickWakeup()) {
+        if (this.isCombatActive && self.canQuickWakeup()) {
           const quickPressed =
             this.input.consumeBuffered(self.slot, 'attack') ||
             this.input.consumeBuffered(self.slot, 'substitute');
@@ -966,6 +1275,7 @@ export class BattleSimulation {
           const wasProtected = self.knockdownProtected;
           self.state = 'wakeup';
           self.stateFrame = 0;
+          self.attackCooldown = 0;
           self.wakeupKind = wasProtected ? 'protected' : 'normal';
           self.knockdownProtected = false;
           self.quickWakeupDir = { x: 0, y: 0 };
@@ -992,8 +1302,8 @@ export class BattleSimulation {
           const cancelFrame = hasDir
             ? QUICK_WAKEUP_DURATION_FRAMES - 2
             : QUICK_WAKEUP_NEUTRAL_DURATION_FRAMES - 2;
-          if (!this.roundOver && self.stateFrame >= cancelFrame) {
-            if (this.tryConsumeActionInputs(self, enemy, dx, dy, holdingAttack)) {
+          if (this.isCombatActive && self.stateFrame >= cancelFrame) {
+            if (this.tryConsumeActionInputs(self, enemy, dx, dy)) {
               break;
             }
           }
@@ -1013,8 +1323,8 @@ export class BattleSimulation {
             self.wakeupKind === 'protected'
               ? WAKEUP_DURATION_FRAMES - 2
               : WAKEUP_DURATION_FRAMES;
-          if (!this.roundOver && self.stateFrame >= totalDur - 2) {
-            if (this.tryConsumeActionInputs(self, enemy, dx, dy, holdingAttack)) {
+          if (this.isCombatActive && self.stateFrame >= totalDur - 2) {
+            if (this.tryConsumeActionInputs(self, enemy, dx, dy)) {
               break;
             }
           }
@@ -1051,6 +1361,7 @@ export class BattleSimulation {
 
     self.state = 'wakeup';
     self.stateFrame = 0;
+    self.attackCooldown = 0;
     self.wakeupKind = 'quick';
     self.knockdownProtected = false;
     self.quickWakeupDir = { x: rollX, y: rollY };
@@ -1096,8 +1407,7 @@ export class BattleSimulation {
     self: Fighter,
     enemy: Fighter,
     dx: number,
-    dy: number,
-    holdingAttack: boolean
+    dy: number
   ): boolean {
     const slot = self.slot;
 
@@ -1141,10 +1451,10 @@ export class BattleSimulation {
       }
     }
 
-    if (this.input.consumeBuffered(slot, 'attack') || holdingAttack) {
+    // Starting a fresh 1A string requires a deliberate tap (no infinite hold-to-restart) & cooldown ready
+    if (self.attackCooldown === 0 && this.input.consumeBuffered(slot, 'attack')) {
       this.applySoftComboTracking(self, enemy, dx, dy);
       if (self.startAction('attack1')) {
-        sound.playWhoosh();
         return true;
       }
     }
@@ -1162,11 +1472,16 @@ export class BattleSimulation {
     const act = self.currentAction!;
     const slot = self.slot;
     const isNormal = act.id.startsWith('attack');
+    const startupFrame = act.hitboxes[0]?.startFrame ?? 6;
+    const hasHit = self.hitRegistry.size > 0;
+    const canSpecialCancelFromNormal = hasHit
+      ? self.stateFrame >= startupFrame
+      : self.stateFrame >= (act.cancelWindowStart ?? startupFrame + 4);
 
-    // Ultimate can cancel any Skill (after cancelWindow) or Normal (from frame 3!)
+    // Ultimate can cancel any Skill (after cancelWindow) or Normal (on active hit / post-active cancelWindow)
     const canUltCancel =
       act.id !== 'ultimate' &&
-      (isNormal ? self.stateFrame >= 3 : self.stateFrame >= (act.cancelWindowStart ?? 14));
+      (isNormal ? canSpecialCancelFromNormal : self.stateFrame >= (act.cancelWindowStart ?? 14));
     if (canUltCancel && self.chakraDots >= 4 && this.input.consumeBuffered(slot, 'ultimate')) {
       if (dx !== 0) self.facing = dx > 0 ? 1 : -1;
       if (self.startAction('ultimate')) {
@@ -1175,11 +1490,12 @@ export class BattleSimulation {
       }
     }
 
-    if (isNormal && self.stateFrame >= 3) {
+    if (isNormal && canSpecialCancelFromNormal) {
       if (self.skill1Cooldown === 0 && this.input.consumeBuffered(slot, 'skill1')) {
         this.applySoftComboTracking(self, enemy, dx, dy);
         if (self.startAction('skill1')) {
-          sound.playWhoosh();
+          if (self.def.id === 'drill_breaker') sound.playDrillRev(false);
+          else sound.playWhoosh();
           return true;
         }
       }
@@ -1195,17 +1511,17 @@ export class BattleSimulation {
           return true;
         }
       }
+    }
 
-      // Smooth 1A->2A->3A->4A->5A chaining via buffered tap OR holding Attack button!
+    // Smooth 1A->2A->3A->4A chaining inside a string (tap OR hold J), with +3f whiff delay when swinging at air
+    if (isNormal && act.nextComboAction && act.cancelWindowStart) {
+      const effectiveCancelStart = hasHit ? act.cancelWindowStart : act.cancelWindowStart + 3;
       if (
-        act.nextComboAction &&
-        act.cancelWindowStart &&
-        self.stateFrame >= act.cancelWindowStart &&
+        self.stateFrame >= effectiveCancelStart &&
         (this.input.consumeBuffered(slot, 'attack') || holdingAttack)
       ) {
         this.applySoftComboTracking(self, enemy, dx, dy);
         if (self.startAction(act.nextComboAction)) {
-          sound.playWhoosh();
           return true;
         }
       }
@@ -1320,7 +1636,7 @@ export class BattleSimulation {
   }
 
   private checkMeleeHits(attacker: Fighter, defender: Fighter): void {
-    if (this.roundOver) return;
+    if (!this.isCombatActive) return;
     if (attacker.state !== 'action' || !attacker.currentAction) return;
     if (defender.invulnFrames > 0 || defender.state === 'wakeup' || defender.state === 'ko') {
       return;
@@ -1405,7 +1721,7 @@ export class BattleSimulation {
         p.maxHits !== undefined && (p.hitsDealt ?? 0) >= p.maxHits;
 
       if (
-        !this.roundOver &&
+        this.isCombatActive &&
         !blockedByCastGroupHit &&
         !reachedMaxHits &&
         p.age >= (p.activeStartAge ?? 0) &&
@@ -1446,7 +1762,10 @@ export class BattleSimulation {
             p.kind === 'coffee_splash' ||
             p.kind === 'tarot_moon' ||
             p.kind === 'tarot_tower' ||
-            p.kind === 'white_night_sun'
+            p.kind === 'white_night_sun' ||
+            p.kind === 'livehouse_encore' ||
+            p.kind === 'berry_tornado_kick' ||
+            p.kind === 'korean_drift_surge'
               ? defender.pos.x >= p.pos.x
                 ? 1
                 : -1
@@ -1548,6 +1867,7 @@ export class BattleSimulation {
 
     if (!hasSuperArmor) {
       defender.currentAction = null;
+      defender.attackCooldown = 0;
       defender.facing = -pushDir as 1 | -1;
       if (hb.unsubstitutable) {
         defender.unsubstitutableFrames = Math.max(defender.unsubstitutableFrames, 20);
@@ -1561,8 +1881,8 @@ export class BattleSimulation {
         !isOtg
       ) {
         defender.groundHitstunHits++;
-        // Anti-infinite standing protection: 5th consecutive grounded hit or Red Prot forces knockdown!
-        if (defender.groundHitstunHits >= 5 || updatedProt.level === 'red') {
+        // Anti-infinite standing protection: 4th consecutive grounded hit or Red Prot forces knockdown!
+        if (defender.groundHitstunHits >= 4 || updatedProt.level === 'red') {
           effectiveKnockdown = 'soft';
           defender.groundHitstunHits = 0;
         }
@@ -1690,55 +2010,206 @@ export class BattleSimulation {
   }
 
   private triggerKO(winner: Fighter, loser: Fighter, byUltimate: boolean): void {
-    this.roundOver = true;
-    this.winnerSlot = winner.slot;
     this.koSlowmoFrames = 48;
     loser.state = 'ko';
     loser.stateFrame = 0;
     loser.vel.x = -loser.facing * 9.5;
     loser.vel.z = 10.5;
-
     sound.playKO();
-    const koPayload: CombatEvents['ko'] = {
-      winnerSlot: winner.slot,
-      loserSlot: loser.slot,
-      byUltimate,
-      winnerName: winner.def.codename,
-      finishTitle: winner.def.ultimateName,
-      finishQuote: winner.def.finishQuote,
-      finishImage: winner.def.assets.ultimateSplashUrl,
-    };
-    this.lastKoEvent = koPayload;
-    this.events.emit('ko', koPayload);
+
+    this.resolveBoutOutcome(winner.slot, false, byUltimate);
   }
 
   private resolveTimeOver(): void {
-    this.roundOver = true;
     const r0 = this.fighters[0].hp / this.fighters[0].def.maxHp;
     const r1 = this.fighters[1].hp / this.fighters[1].def.maxHp;
     if (Math.abs(r0 - r1) < 0.001) {
-      this.winnerSlot = 'draw';
+      this.resolveBoutOutcome('draw', true, false);
+    } else {
+      const winnerSlot: 0 | 1 = r0 > r1 ? 0 : 1;
+      this.resolveBoutOutcome(winnerSlot, true, false);
+    }
+  }
+
+  private resolveBoutOutcome(
+    boutWinner: 0 | 1 | 'draw',
+    byTimeOver: boolean,
+    byUltimate: boolean
+  ): void {
+    if (this.matchFormat === 'kof') {
+      const nextElim: [number, number] = [this.teamEliminated[0], this.teamEliminated[1]];
+      if (boutWinner === 0) {
+        nextElim[1]++;
+      } else if (boutWinner === 1) {
+        nextElim[0]++;
+      } else {
+        nextElim[0]++;
+        nextElim[1]++;
+      }
+
+      const p1Wiped = nextElim[0] >= this.teamRosters[0].length;
+      const p2Wiped = nextElim[1] >= this.teamRosters[1].length;
+      this.teamEliminated = nextElim;
+
+      if (!p1Wiped && !p2Wiped) {
+        // KOF 擂台制: Winner stays with remaining HP + 15% recovery bonus; loser sends next fighter!
+        const survivor = boutWinner === 'draw' ? null : this.fighters[boutWinner];
+        const survivorHpBefore = survivor ? survivor.hp : 0;
+        const healAmount = survivor
+          ? Math.min(
+              survivor.def.maxHp,
+              Math.max(1, survivor.hp) + Math.round(survivor.def.maxHp * KOF_VICTORY_HEAL_RATIO)
+            ) - survivor.hp
+          : 0;
+
+        this.kofPhase = 'ko_pause';
+        this.kofPhaseTimer = KOF_KO_PAUSE_FRAMES;
+        this.kofPendingNext = {
+          winnerSlot: boutWinner,
+          survivorHpBefore,
+          healAmount,
+          byTimeOver,
+          byUltimate,
+        };
+        if (byTimeOver) {
+          this.koSlowmoFrames = 0;
+        } else {
+          this.koSlowmoFrames = 42;
+        }
+        this.events.emit('kof_bout_over', {
+          roundNumber: this.kofRoundNumber,
+          winnerSlot: boutWinner,
+          loserSlot: boutWinner === 'draw' ? null : boutWinner === 0 ? 1 : 0,
+          byUltimate,
+          byTimeOver,
+        });
+        return;
+      }
+
+      // Entire KOF 3v3 match finished!
+      this.roundOver = true;
+      const finalWinner: 0 | 1 | 'draw' =
+        p1Wiped && p2Wiped ? 'draw' : p2Wiped ? 0 : 1;
+      this.winnerSlot = finalWinner;
+
+      if (finalWinner === 'draw') {
+        const koPayload: CombatEvents['ko'] = {
+          winnerSlot: 'draw',
+          loserSlot: null,
+          byUltimate: false,
+          winnerName: '双方平局',
+          finishTitle: 'KOF 3v3 · 双双耗尽',
+          finishQuote: '「三轮鏖战势均力敌，请再来一场定高下！」',
+          finishImage: this.fighters[0].def.assets.ultimateSplashUrl,
+          isKofFinal: true,
+          remainingTeamCount: 0,
+        };
+        this.lastKoEvent = koPayload;
+        this.events.emit('ko', koPayload);
+      } else {
+        const win = this.fighters[finalWinner];
+        const loseSlot: 0 | 1 = finalWinner === 0 ? 1 : 0;
+        const remaining = Math.max(1, this.teamRosters[finalWinner].length - this.teamEliminated[finalWinner]);
+        const koPayload: CombatEvents['ko'] = {
+          winnerSlot: finalWinner,
+          loserSlot: loseSlot,
+          byUltimate,
+          winnerName: win.def.codename,
+          finishTitle: byTimeOver ? 'TIME OVER 判定胜!' : win.def.ultimateName,
+          finishQuote: win.def.finishQuote,
+          finishImage: win.def.assets.ultimateSplashUrl,
+          isKofFinal: true,
+          remainingTeamCount: remaining,
+        };
+        this.lastKoEvent = koPayload;
+        this.events.emit('ko', koPayload);
+      }
+      return;
+    }
+
+    // Standard 1v1 match resolution
+    this.roundOver = true;
+    this.winnerSlot = boutWinner;
+    if (boutWinner === 'draw') {
       this.events.emit('callout', {
         text: 'TIME UP · DRAW',
         subtext: '平局!',
         accent: 'yellow',
         slot: 0,
       });
-    } else {
-      const win = r0 > r1 ? this.fighters[0] : this.fighters[1];
-      const lose = r0 > r1 ? this.fighters[1] : this.fighters[0];
-      this.winnerSlot = win.slot;
       const koPayload: CombatEvents['ko'] = {
-        winnerSlot: win.slot,
-        loserSlot: lose.slot,
+        winnerSlot: 'draw',
+        loserSlot: null,
         byUltimate: false,
-        winnerName: win.def.codename,
-        finishTitle: 'TIME OVER 判定胜!',
-        finishQuote: win.def.finishQuote,
-        finishImage: win.def.assets.ultimateSplashUrl,
+        winnerName: '双方平局',
+        finishTitle: 'TIME UP · DRAW',
+        finishQuote: '「旗鼓相当的一战，再来一局决出胜负！」',
+        finishImage: this.fighters[0].def.assets.ultimateSplashUrl,
       };
       this.lastKoEvent = koPayload;
       this.events.emit('ko', koPayload);
+      return;
     }
+
+    const win = this.fighters[boutWinner];
+    const loseSlot: 0 | 1 = boutWinner === 0 ? 1 : 0;
+    const koPayload: CombatEvents['ko'] = {
+      winnerSlot: boutWinner,
+      loserSlot: loseSlot,
+      byUltimate,
+      winnerName: win.def.codename,
+      finishTitle: byTimeOver ? 'TIME OVER 判定胜!' : win.def.ultimateName,
+      finishQuote: win.def.finishQuote,
+      finishImage: win.def.assets.ultimateSplashUrl,
+    };
+    this.lastKoEvent = koPayload;
+    this.events.emit('ko', koPayload);
+  }
+
+  private beginNextKofRound(): void {
+    const pending = this.kofPendingNext;
+    this.kofRoundNumber++;
+    this.projectiles = [];
+    this.decoys = [];
+    this.grantedProjectileCastGroups.clear();
+    this.hitProjectileCastGroups.clear();
+    this.hitstopFrames = 0;
+    this.ultimateFreezeFrames = 0;
+    this.ultimateCasterSlot = null;
+    this.koSlowmoFrames = 0;
+    this.roundTimerFrames = 60 * 60;
+    this.input.clearBuffer(0);
+    this.input.clearBuffer(1);
+
+    for (const slot of [0, 1] as const) {
+      const f = this.fighters[slot];
+      const startX = slot === 0 ? STAGE_WIDTH * 0.5 - 240 : STAGE_WIDTH * 0.5 + 240;
+      const startY = slot === 0 ? LANE_CENTER_Y + 12 : LANE_CENTER_Y - 12;
+
+      if (pending && pending.winnerSlot === slot) {
+        // Defending champion stays on stage: carry over remaining HP (+KOF bonus), chakra dots, & once-per-fighter passives
+        const carryHp = Math.min(f.def.maxHp, Math.max(1, f.hp) + pending.healAmount);
+        const carryChakra = f.chakraDots;
+        const carryImmortal = f.immortalUsedThisRound;
+        const carryTarot = f.tarotCycleIndex;
+
+        f.resetForRound(startX, startY);
+        f.hp = carryHp;
+        f.trailHp = carryHp;
+        f.chakraDots = carryChakra;
+        f.immortalUsedThisRound = carryImmortal;
+        f.tarotCycleIndex = carryTarot;
+      } else {
+        // Next challenger enters fresh at full HP & default resources
+        const nextIdx = Math.min(this.teamEliminated[slot], this.teamRosters[slot].length - 1);
+        const nextId = this.teamRosters[slot][nextIdx];
+        f.def = FIGHTER_ROSTER[nextId] ?? f.def;
+        f.resetForRound(startX, startY);
+      }
+    }
+
+    this.kofPhase = 'round_intro';
+    this.kofPhaseTimer = KOF_ROUND_INTRO_FRAMES;
+    sound.playChakraGain();
   }
 }

@@ -1,10 +1,12 @@
 import {
   DEFAULT_INPUT_DELAY,
   PROTOCOL_VERSION,
+  sanitizeMatchFormat,
   sanitizeNickname,
   sanitizeRoomCode,
   type ClientMessage,
   type MatchStartMessage,
+  type OnlineMatchFormat,
   type PlayerSlot,
   type RoomSnapshot,
   type ServerMessage,
@@ -30,6 +32,7 @@ export interface OnlineStatusSnapshot {
   localSlot: PlayerSlot | null;
   inQueue: boolean;
   queueSize: number;
+  queueFormat: OnlineMatchFormat;
   rttMs: number;
   peerRttMs: number | null;
   countdownRemainingMs: number;
@@ -115,6 +118,7 @@ export class OnlineClient {
   private localSlot: PlayerSlot | null = null;
   private inQueue = false;
   private queueSize = 0;
+  private queueFormat: OnlineMatchFormat = 'single';
 
   private rttMs = 0;
   private bestRttMs = Infinity;
@@ -207,6 +211,7 @@ export class OnlineClient {
       localSlot: this.localSlot,
       inQueue: this.inQueue,
       queueSize: this.queueSize,
+      queueFormat: this.queueFormat,
       rttMs: this.rttMs,
       peerRttMs: this.peerRttMs,
       countdownRemainingMs,
@@ -347,24 +352,55 @@ export class OnlineClient {
     this.notifyState();
   }
 
-  public createRoom(fighterId: string, scrollId: SecretScrollId, inputDelay = DEFAULT_INPUT_DELAY): void {
+  public createRoom(
+    fighterId: string,
+    scrollId: SecretScrollId,
+    inputDelay = DEFAULT_INPUT_DELAY,
+    matchFormat: OnlineMatchFormat = 'single',
+    teamFighterIds?: string[]
+  ): void {
     this.lastError = null;
-    this.send({ type: 'create_room', fighterId, scrollId, inputDelay });
+    this.send({
+      type: 'create_room',
+      fighterId,
+      teamFighterIds,
+      scrollId,
+      inputDelay,
+      matchFormat,
+    });
   }
 
-  public joinRoom(roomCode: string, fighterId: string, scrollId: SecretScrollId): void {
+  public joinRoom(
+    roomCode: string,
+    fighterId: string,
+    scrollId: SecretScrollId,
+    teamFighterIds?: string[]
+  ): void {
     this.lastError = null;
     this.send({
       type: 'join_room',
       roomCode: sanitizeRoomCode(roomCode),
       fighterId,
+      teamFighterIds,
       scrollId,
     });
   }
 
-  public startQuickMatch(fighterId: string, scrollId: SecretScrollId): void {
+  public startQuickMatch(
+    fighterId: string,
+    scrollId: SecretScrollId,
+    matchFormat: OnlineMatchFormat = 'single',
+    teamFighterIds?: string[]
+  ): void {
     this.lastError = null;
-    this.send({ type: 'quick_match', fighterId, scrollId });
+    this.queueFormat = matchFormat;
+    this.send({
+      type: 'quick_match',
+      fighterId,
+      teamFighterIds,
+      scrollId,
+      matchFormat,
+    });
   }
 
   public cancelQuickMatch(): void {
@@ -383,8 +419,20 @@ export class OnlineClient {
     this.notifyState();
   }
 
-  public updateLoadout(fighterId: string, scrollId: SecretScrollId, inputDelay?: number): void {
-    this.send({ type: 'update_loadout', fighterId, scrollId, inputDelay });
+  public updateLoadout(
+    fighterId: string,
+    scrollId: SecretScrollId,
+    inputDelay?: number,
+    options?: { teamFighterIds?: string[]; matchFormat?: OnlineMatchFormat }
+  ): void {
+    this.send({
+      type: 'update_loadout',
+      fighterId,
+      teamFighterIds: options?.teamFighterIds,
+      scrollId,
+      inputDelay,
+      matchFormat: options?.matchFormat,
+    });
   }
 
   public setReady(ready: boolean): void {
@@ -487,6 +535,9 @@ export class OnlineClient {
       case 'queue_status':
         this.inQueue = msg.inQueue;
         this.queueSize = msg.queueSize;
+        if (msg.matchFormat) {
+          this.queueFormat = sanitizeMatchFormat(msg.matchFormat);
+        }
         this.notifyState();
         break;
 
@@ -505,7 +556,7 @@ export class OnlineClient {
         this.notifyState();
         break;
 
-      case 'match_start':
+      case 'match_start': {
         this.activeMatchId = msg.matchId;
         this.desyncAlert = null;
         this.peerDisconnected = false;
@@ -513,10 +564,23 @@ export class OnlineClient {
         this.pendingStart = msg;
         this.rollback.reset();
 
+        const matchFormat = sanitizeMatchFormat(msg.matchFormat);
+        const p1Team =
+          Array.isArray(msg.p1TeamFighterIds) && msg.p1TeamFighterIds.length > 0
+            ? msg.p1TeamFighterIds
+            : [msg.p1FighterId];
+        const p2Team =
+          Array.isArray(msg.p2TeamFighterIds) && msg.p2TeamFighterIds.length > 0
+            ? msg.p2TeamFighterIds
+            : [msg.p2FighterId];
+
         this.sim.restartMatch({
           mode: 'online',
-          p1FighterId: msg.p1FighterId,
-          p2FighterId: msg.p2FighterId,
+          matchFormat,
+          p1FighterId: p1Team[0] ?? msg.p1FighterId,
+          p2FighterId: p2Team[0] ?? msg.p2FighterId,
+          p1Team,
+          p2Team,
           p1Scroll: msg.p1Scroll as SecretScrollId,
           p2Scroll: msg.p2Scroll as SecretScrollId,
         });
@@ -526,6 +590,7 @@ export class OnlineClient {
         }
         this.notifyState();
         break;
+      }
 
       case 'peer_input':
         this.rollback.receivePeerInput(msg);

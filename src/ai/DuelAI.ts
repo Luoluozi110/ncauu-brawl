@@ -202,7 +202,7 @@ export class DuelAI {
         ) {
           press.push('attack');
         } else if (
-          act.id === 'attack4' &&
+          act.id === 'attack3' &&
           self.chakraDots >= 4 &&
           enemy.subCooldown > 180 &&
           Math.random() < profile.comboCancelUltChance
@@ -280,7 +280,51 @@ export class DuelAI {
     const isCoffeeHeal = self.def.id === 'shanghai_salaryman';
     const isTarotDraw = self.def.id === 'tarot_mystic';
     const isWhiteNight = self.def.id === 'shawshank_citrus';
+    const isBandEncore = self.def.id === 'band_poet';
+    const isBerryTornado = self.def.id === 'berry_striker';
+    const isShutterSnap = self.def.id === 'sago_shutter';
+    const isDriftSurge = self.def.id === 'auto_secretary';
     if (self.skill2Cooldown === 0 && enemy.invulnFrames === 0) {
+      if (
+        isDriftSurge &&
+        absX < 315 &&
+        absY < 88 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
+      if (
+        isShutterSnap &&
+        absX < 365 &&
+        absY < 92 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
+      if (
+        isBerryTornado &&
+        absX < 285 &&
+        absY < 88 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
+      if (
+        isBandEncore &&
+        absX < 295 &&
+        absY < 88 &&
+        Math.random() < profile.skill2Chance
+      ) {
+        press.push('skill2');
+        this.cachedMove = { dx: dirToEnemyX, dy: 0 };
+        return { ...this.cachedMove, press };
+      }
       if (
         isWhiteNight &&
         absX < 310 &&
@@ -358,6 +402,10 @@ export class DuelAI {
         !isVisorBeam &&
         !isTarotDraw &&
         !isWhiteNight &&
+        !isBandEncore &&
+        !isBerryTornado &&
+        !isShutterSnap &&
+        !isDriftSurge &&
         absX < 460 &&
         absY < 85 &&
         Math.random() < profile.skill2Chance
@@ -374,10 +422,15 @@ export class DuelAI {
         ? 435
         : self.def.id === 'shanghai_salaryman' ||
           self.def.id === 'tarot_mystic' ||
-          self.def.id === 'shawshank_citrus'
-        ? 405
-        : self.def.id === 'canele_duelist' || self.def.id === 'drill_breaker'
-        ? 355
+          self.def.id === 'shawshank_citrus' ||
+          self.def.id === 'band_poet' ||
+          self.def.id === 'sago_shutter' ||
+          self.def.id === 'auto_secretary'
+        ? 410
+        : self.def.id === 'canele_duelist' ||
+          self.def.id === 'drill_breaker' ||
+          self.def.id === 'berry_striker'
+        ? 360
         : 300;
     const skill1RangeY = self.def.id === 'qiyan_mecha' ? 84 : 58;
     if (
@@ -395,6 +448,7 @@ export class DuelAI {
 
     // 7. Close-range Melee A-String Starter
     if (
+      self.attackCooldown === 0 &&
       absX < 105 &&
       absY < 40 &&
       enemy.state !== 'knockdown' &&

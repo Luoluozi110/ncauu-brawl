@@ -1,6 +1,7 @@
+import type { OnlineMatchFormat } from '../../shared/protocol.ts';
 import { ActionButton, InputManager } from '../core/InputManager';
 import { sound } from '../core/SoundSynth';
-import { BattleConfig, BattleMode, BattleSimulation } from '../combat/BattleSimulation';
+import { BattleConfig, BattleMode, BattleSimulation, KOF_TEAM_SIZE } from '../combat/BattleSimulation';
 import { Fighter } from '../combat/Fighter';
 import { SECRET_SCROLLS, SecretScrollId } from '../combat/types';
 import { FIGHTER_LIST, FIGHTER_ROSTER } from '../fighters/roster';
@@ -10,6 +11,8 @@ import {
   type OnlineStatusSnapshot,
 } from '../net/OnlineClient';
 import { BattleRenderer } from '../render/BattleRenderer';
+
+const KOF_SLOT_LABELS = ['先锋', '中坚', '大将'] as const;
 
 function escapeHtml(raw: string): string {
   return raw
@@ -52,6 +55,7 @@ export class GameUI {
   private p1Dots: HTMLElement[] = [];
   private p1SubBadge!: HTMLElement;
   private p1WakeupBadge!: HTMLElement;
+  private p1KofStocks!: HTMLElement;
 
   private p2HpFill!: HTMLElement;
   private p2HpTrail!: HTMLElement;
@@ -63,8 +67,15 @@ export class GameUI {
   private p2Dots: HTMLElement[] = [];
   private p2SubBadge!: HTMLElement;
   private p2WakeupBadge!: HTMLElement;
+  private p2KofStocks!: HTMLElement;
 
   private timerBox!: HTMLElement;
+  private kofRoundPill!: HTMLElement;
+  private kofRoundBanner!: HTMLElement;
+  private kofBannerTitle!: HTMLElement;
+  private kofBannerSub!: HTMLElement;
+  private kofBannerNext!: HTMLElement;
+  private lastHudSyncKey = '';
   private comboWidgets!: [HTMLElement, HTMLElement];
   private comboNums!: [HTMLElement, HTMLElement];
   private comboLabels!: [HTMLElement, HTMLElement];
@@ -93,7 +104,14 @@ export class GameUI {
   private onlineCountdownEl!: HTMLElement;
 
   private lobbyModeTab: BattleMode = 'pve';
+  private onlineMatchFormat: OnlineMatchFormat = 'single';
   private onlineDraftFighterId = 'shawshank_citrus';
+  private onlineDraftTeam: [string, string, string] = [
+    'shawshank_citrus',
+    'tarot_mystic',
+    'canele_duelist',
+  ];
+  private onlineKofEditSlot: 0 | 1 | 2 = 0;
   private onlineDraftScrollId: SecretScrollId = 'earth_slam';
   private onlineJoinCodeInput = '';
   private onlineInputDelay = 2;
@@ -112,6 +130,14 @@ export class GameUI {
   ) {
     this.lobbyModeTab = sim.config.mode;
     this.onlineDraftFighterId = sim.config.p1FighterId;
+    this.onlineDraftTeam = this.normalizeDraftTeam(
+      [
+        sim.config.p1FighterId,
+        sim.config.p2FighterId || FIGHTER_LIST[1]?.id || sim.config.p1FighterId,
+        FIGHTER_LIST[2]?.id || sim.config.p1FighterId,
+      ],
+      sim.config.p1FighterId
+    );
     this.onlineDraftScrollId = sim.config.p1Scroll;
 
     const inviteRoom = getInviteRoomFromUrl();
@@ -221,11 +247,13 @@ export class GameUI {
                 <div class="sub-tracker-badge" id="p1-sub-badge">替身 READY</div>
               </div>
             </div>
+            <div class="kof-stock-row" id="p1-kof-stocks"></div>
           </div>
         </div>
 
         <div class="hud-center">
           <div class="timer-box" id="timer-box">60</div>
+          <div class="kof-round-pill" id="kof-round-pill">KOF 3v3 · ROUND 1</div>
           <div class="top-mini-actions">
             <button class="mini-btn" id="btn-open-lobby">选人/模式</button>
             <button class="mini-btn" id="btn-rematch-top">重开</button>
@@ -262,6 +290,7 @@ export class GameUI {
                 <div class="sub-tracker-badge" id="p2-sub-badge">替身 READY</div>
               </div>
             </div>
+            <div class="kof-stock-row" id="p2-kof-stocks"></div>
           </div>
         </div>
       </div>
@@ -290,6 +319,13 @@ export class GameUI {
 
       <!-- Synchronized Online Match Countdown Overlay -->
       <div class="online-countdown" id="online-countdown"></div>
+
+      <!-- KOF 3v3 Inter-Round Banner (Deterministic / Rollback-Safe) -->
+      <div class="kof-round-banner" id="kof-round-banner">
+        <div class="kof-banner-title" id="kof-banner-title"></div>
+        <div class="kof-banner-sub" id="kof-banner-sub"></div>
+        <div class="kof-banner-next" id="kof-banner-next"></div>
+      </div>
 
       <!-- Character Select & Duel Setup Lobby -->
       <div class="overlay-modal open" id="lobby-modal"></div>
@@ -392,6 +428,7 @@ export class GameUI {
     this.p1Dots = Array.from(this.stageRoot.querySelectorAll('#p1-dots .chakra-dot'));
     this.p1SubBadge = qs('#p1-sub-badge');
     this.p1WakeupBadge = qs('#p1-wakeup-badge');
+    this.p1KofStocks = qs('#p1-kof-stocks');
 
     this.p2HpFill = qs('#p2-hp-fill');
     this.p2HpTrail = qs('#p2-hp-trail');
@@ -403,8 +440,14 @@ export class GameUI {
     this.p2Dots = Array.from(this.stageRoot.querySelectorAll('#p2-dots .chakra-dot'));
     this.p2SubBadge = qs('#p2-sub-badge');
     this.p2WakeupBadge = qs('#p2-wakeup-badge');
+    this.p2KofStocks = qs('#p2-kof-stocks');
 
     this.timerBox = qs('#timer-box');
+    this.kofRoundPill = qs('#kof-round-pill');
+    this.kofRoundBanner = qs('#kof-round-banner');
+    this.kofBannerTitle = qs('#kof-banner-title');
+    this.kofBannerSub = qs('#kof-banner-sub');
+    this.kofBannerNext = qs('#kof-banner-next');
     this.comboWidgets = [qs('#combo-p1'), qs('#combo-p2')];
     this.comboNums = [qs('#combo-num-p1'), qs('#combo-num-p2')];
     this.comboLabels = [qs('#combo-lbl-p1'), qs('#combo-lbl-p2')];
@@ -680,18 +723,46 @@ export class GameUI {
       this.haptic(35);
     });
 
+    this.sim.events.on('kof_bout_over', () => {
+      this.haptic(45);
+    });
+
     this.sim.events.on('ko', (ev) => {
       this.haptic(50);
       setTimeout(() => {
         // Guard against a rolled-back false prediction KO in online rollback mode
         if (!this.sim.roundOver) return;
         this.finishImg.src = ev.finishImage;
-        this.finishStamp.textContent = ev.byUltimate
-          ? 'ULTIMATE FINISH · 奥义终结!'
-          : 'K.O.! · 胜负已分!';
-        this.finishStamp.style.background = ev.byUltimate ? '#FF1E42' : '#E8FF00';
-        this.finishStamp.style.color = ev.byUltimate ? '#FFFFFF' : '#000000';
-        this.finishWinner.textContent = `胜者：${ev.winnerName}（${ev.finishTitle}）`;
+        const isKof = Boolean(ev.isKofFinal || this.sim.matchFormat === 'kof');
+        if (ev.winnerSlot === 'draw') {
+          this.finishStamp.textContent = isKof
+            ? 'KOF 3v3 · 平局 DRAW!'
+            : 'TIME UP · 平局 DRAW!';
+          this.finishStamp.style.background = '#00F0FF';
+          this.finishStamp.style.color = '#000000';
+          this.finishWinner.textContent = `${ev.winnerName}（${ev.finishTitle}）`;
+        } else {
+          this.finishStamp.textContent = isKof
+            ? ev.byUltimate
+              ? 'KOF 3v3 擂台制霸 · 奥义终结!'
+              : 'KOF 3v3 擂台制霸 · K.O.!'
+            : ev.byUltimate
+            ? 'ULTIMATE FINISH · 奥义终结!'
+            : 'K.O.! · 胜负已分!';
+          this.finishStamp.style.background = ev.byUltimate ? '#FF1E42' : '#E8FF00';
+          this.finishStamp.style.color = ev.byUltimate ? '#FFFFFF' : '#000000';
+          const snap = this.online.getSnapshot();
+          const onlineWinnerNick =
+            this.sim.mode === 'online' && snap.room
+              ? snap.room.players[ev.winnerSlot]?.nickname
+              : null;
+          const kofSuffix =
+            isKof && typeof ev.remainingTeamCount === 'number'
+              ? ` · 剩余 ${ev.remainingTeamCount}/${KOF_TEAM_SIZE} 人`
+              : '';
+          const nickPrefix = onlineWinnerNick ? `${onlineWinnerNick} · ` : '';
+          this.finishWinner.textContent = `胜者：${nickPrefix}${ev.winnerName}（${ev.finishTitle}${kofSuffix}）`;
+        }
         this.finishQuote.textContent = ev.finishQuote;
         this.syncOnlineFinishButtons(this.online.getSnapshot());
         this.finishOverlay.classList.add('open');
@@ -711,7 +782,12 @@ export class GameUI {
       ) {
         const targetRoom = this.onlineInvitePendingAutoJoin;
         this.onlineInvitePendingAutoJoin = null;
-        this.online.joinRoom(targetRoom, this.onlineDraftFighterId, this.onlineDraftScrollId);
+        this.online.joinRoom(
+          targetRoom,
+          this.onlineDraftFighterId,
+          this.onlineDraftScrollId,
+          [...this.onlineDraftTeam]
+        );
       }
 
       if (this.sim.mode === 'online') {
@@ -795,6 +871,56 @@ export class GameUI {
     this.wheelTitles.skill1.textContent = controlledFighter.def.skill1IconLabel;
     this.wheelTitles.skill2.textContent = controlledFighter.def.skill2IconLabel;
     this.wheelTitles.scroll.textContent = SECRET_SCROLLS[controlledFighter.scrollId].shortLabel;
+
+    const isKof = this.sim.matchFormat === 'kof';
+    this.kofRoundPill.classList.toggle('visible', isKof);
+    this.p1KofStocks.classList.toggle('visible', isKof);
+    this.p2KofStocks.classList.toggle('visible', isKof);
+    if (isKof) {
+      this.setText(this.kofRoundPill, `KOF 3v3 · ROUND ${this.sim.kofRoundNumber}`);
+      this.renderKofStockStrip(0, this.p1KofStocks);
+      this.renderKofStockStrip(1, this.p2KofStocks);
+    }
+
+    this.lastHudSyncKey = this.computeHudSyncKey();
+  }
+
+  private computeHudSyncKey(): string {
+    const slot = this.sim.mode === 'online' ? this.online.getLocalSlot() : 0;
+    return [
+      this.sim.mode,
+      this.sim.matchFormat,
+      slot,
+      this.sim.fighters[0].def.id,
+      this.sim.fighters[1].def.id,
+      this.sim.fighters[0].scrollId,
+      this.sim.fighters[1].scrollId,
+      this.sim.teamEliminated[0],
+      this.sim.teamEliminated[1],
+      this.sim.kofRoundNumber,
+    ].join('|');
+  }
+
+  private renderKofStockStrip(slot: 0 | 1, container: HTMLElement): void {
+    const team = this.sim.teamRosters[slot];
+    const eliminated = this.sim.teamEliminated[slot];
+    container.innerHTML = team
+      .map((fid, idx) => {
+        const def = FIGHTER_ROSTER[fid] ?? FIGHTER_LIST[0];
+        const isKo = idx < eliminated;
+        const isActive = idx === eliminated;
+        const stateCls = isKo ? 'ko' : isActive ? 'active' : 'wait';
+        const stateText = isKo ? 'KO' : isActive ? '出战' : '';
+        return `
+          <div class="kof-stock-chip ${stateCls}">
+            <img src="${def.assets.portraitUrl}" alt="${escapeHtml(def.codename)}" />
+            <span class="kof-stock-order">${idx + 1}</span>
+            <span class="kof-stock-name">${escapeHtml(def.codename)}</span>
+            ${stateText ? `<span class="kof-stock-state">${stateText}</span>` : ''}
+          </div>
+        `;
+      })
+      .join('');
   }
 
   public renderLobbyContents(): void {
@@ -894,8 +1020,8 @@ export class GameUI {
           <div class="controls-cheatsheet">
             ${
               isTouch
-                ? `左手摇杆走位 ｜ 长按「普攻」5A重击倒 ｜ 倒地点「起身」+摇杆翻滚受身 ｜ 受击点「替身」绕后反打`
-                : `P1：<kbd>WASD</kbd> 走位 ｜ 长按 <kbd>J</kbd> 5A击倒 ｜ 倒地按 <kbd>J</kbd>(+方向) 快速起身/翻滚 ｜ <kbd>U</kbd><kbd>I</kbd> 技能 ｜ <kbd>L/空格</kbd> 替身 ｜ <kbd>K</kbd> 秘卷 ｜ <kbd>O</kbd> 奥义`
+                ? `左手摇杆走位 ｜ 点/按「普攻」4A重击倒 ｜ 倒地点「起身」+摇杆翻滚受身 ｜ 受击点「替身」绕后反打`
+                : `P1：<kbd>WASD</kbd> 走位 ｜ 点/按 <kbd>J</kbd> 4A击倒 ｜ 倒地按 <kbd>J</kbd>(+方向) 快速起身/翻滚 ｜ <kbd>U</kbd><kbd>I</kbd> 技能 ｜ <kbd>L/空格</kbd> 替身 ｜ <kbd>K</kbd> 秘卷 ｜ <kbd>O</kbd> 奥义`
             }
           </div>
           <button class="start-duel-btn" id="btn-confirm-duel">开战! DUEL START</button>
@@ -916,6 +1042,10 @@ export class GameUI {
         el.addEventListener('click', () => {
           cfg.p1FighterId = (el as HTMLElement).dataset.p1Char!;
           this.onlineDraftFighterId = cfg.p1FighterId;
+          this.onlineDraftTeam = this.normalizeDraftTeam(
+            [cfg.p1FighterId, ...this.onlineDraftTeam],
+            cfg.p1FighterId
+          );
           drawLobby();
         })
       );
@@ -960,6 +1090,79 @@ export class GameUI {
     drawLobby();
   }
 
+  private normalizeDraftTeam(raw?: string[], fallbackPrimary?: string): [string, string, string] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (id: string | undefined) => {
+      if (out.length >= KOF_TEAM_SIZE || !id || !FIGHTER_ROSTER[id] || seen.has(id)) return;
+      seen.add(id);
+      out.push(id);
+    };
+
+    if (raw) {
+      for (const id of raw) pushUnique(id);
+    }
+    pushUnique(fallbackPrimary);
+    if (this.onlineDraftTeam) {
+      for (const id of this.onlineDraftTeam) pushUnique(id);
+    }
+    pushUnique(this.onlineDraftFighterId);
+    for (const f of FIGHTER_LIST) {
+      pushUnique(f.id);
+    }
+    return [out[0], out[1], out[2]];
+  }
+
+  private renderKofLineupStrip(team: string[], isEditable: boolean): string {
+    return `
+      <div class="kof-lineup-strip">
+        ${team
+          .slice(0, KOF_TEAM_SIZE)
+          .map((fid, idx) => {
+            const def = FIGHTER_ROSTER[fid] ?? FIGHTER_LIST[0];
+            const editingCls = isEditable && this.onlineKofEditSlot === idx ? 'editing' : '';
+            const readonlyCls = isEditable ? '' : 'readonly';
+            const swapHtml =
+              isEditable && idx < KOF_TEAM_SIZE - 1
+                ? `<button class="kof-swap-btn" data-kof-swap="${idx}" title="交换第${idx + 1}位与第${idx + 2}位顺序">⇄</button>`
+                : '';
+            return `
+              <button class="kof-slot-btn ${editingCls} ${readonlyCls}" ${
+                isEditable ? `data-kof-slot="${idx}"` : 'disabled'
+              }>
+                <img src="${def.assets.portraitUrl}" alt="${escapeHtml(def.codename)}" />
+                <span class="kof-slot-meta">
+                  <span class="kof-slot-rank">${idx + 1}·${KOF_SLOT_LABELS[idx]}</span>
+                  <span class="kof-slot-name">${escapeHtml(def.codename)}</span>
+                </span>
+              </button>
+              ${swapHtml}
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  private renderKofRosterPills(
+    team: string[],
+    activeSlot: number,
+    dataAttr: 'data-online-room-char' | 'data-hub-char'
+  ): string {
+    return FIGHTER_LIST.map((f) => {
+      const pickedIdx = team.indexOf(f.id);
+      const isCurrentSlot = pickedIdx === activeSlot;
+      const isOtherSlot = pickedIdx !== -1 && !isCurrentSlot;
+      const slotBadge =
+        pickedIdx !== -1 ? `<span class="slot-order-badge">${pickedIdx + 1}位</span>` : '';
+      const cls = isCurrentSlot ? 'active' : isOtherSlot ? 'picked-other' : '';
+      const attrs = isOtherSlot
+        ? `disabled title="已选在第${pickedIdx + 1}位，单方阵容不可重复"`
+        : `${dataAttr}="${f.id}"`;
+      return `<button class="choice-pill ${cls}" ${attrs}>${f.codename}${slotBadge}</button>`;
+    }).join('');
+  }
+
   private renderOnlineLobbyView(isTouch: boolean, switchMode: (m: BattleMode) => void): void {
     const snap = this.online.getSnapshot();
     const statusTextMap = {
@@ -990,6 +1193,7 @@ export class GameUI {
     // ================= VIEW B: INSIDE AN ONLINE ROOM =================
     if (snap.room && snap.localSlot !== null) {
       const room = snap.room;
+      const isKof = room.matchFormat === 'kof';
       const mySlot = snap.localSlot;
       const me = room.players[mySlot];
       const p1 = room.players[0];
@@ -1013,7 +1217,13 @@ export class GameUI {
           `;
         }
 
-        const def = FIGHTER_ROSTER[player.fighterId] ?? FIGHTER_LIST[0];
+        const team = this.normalizeDraftTeam(player.teamFighterIds, player.fighterId);
+        const focusedFighterId = isKof
+          ? isMine
+            ? team[this.onlineKofEditSlot]
+            : team[0]
+          : player.fighterId;
+        const def = FIGHTER_ROSTER[focusedFighterId] ?? FIGHTER_LIST[0];
         const scrollId = (
           player.scrollId in SECRET_SCROLLS ? player.scrollId : 'earth_slam'
         ) as SecretScrollId;
@@ -1025,7 +1235,7 @@ export class GameUI {
         const readyCls = !player.connected ? 'offline' : player.ready ? 'ready' : 'idle';
 
         return `
-          <div class="select-card ${sideClass} ${isMine ? 'mine-slot' : ''}">
+          <div class="select-card ${sideClass} ${isMine ? 'mine-slot' : ''} ${isKof ? 'kof-card' : ''}">
             <div class="card-art"><img src="${def.assets.portraitUrl}" alt="${def.codename}" /></div>
             <div class="card-info">
               <div class="online-slot-head">
@@ -1034,13 +1244,33 @@ export class GameUI {
               </div>
               <div class="card-sub">${def.codename} · ${def.title} ｜ Ping ${player.rttMs}ms</div>
               ${
+                isKof
+                  ? `
+                    ${this.renderKofLineupStrip(team, isMine)}
+                    ${
+                      isMine
+                        ? `<div class="kof-hint-line">正在选择 <b>第${this.onlineKofEditSlot + 1}位(${KOF_SLOT_LABELS[this.onlineKofEditSlot]})</b> · 单方阵容不可重复（允许双方重复），点 ⇄ 调顺序</div>`
+                        : ''
+                    }
+                  `
+                  : ''
+              }
+              ${
                 isMine
                   ? `
                     <div class="roster-pills">
-                      ${FIGHTER_LIST.map(
-                        (f) =>
-                          `<button class="choice-pill ${player.fighterId === f.id ? 'active' : ''}" data-online-room-char="${f.id}">${f.codename}</button>`
-                      ).join('')}
+                      ${
+                        isKof
+                          ? this.renderKofRosterPills(
+                              team,
+                              this.onlineKofEditSlot,
+                              'data-online-room-char'
+                            )
+                          : FIGHTER_LIST.map(
+                              (f) =>
+                                `<button class="choice-pill ${player.fighterId === f.id ? 'active' : ''}" data-online-room-char="${f.id}">${f.codename}</button>`
+                            ).join('')
+                      }
                     </div>
                     <div class="scroll-pills">
                       ${(Object.keys(SECRET_SCROLLS) as SecretScrollId[])
@@ -1053,7 +1283,13 @@ export class GameUI {
                   `
                   : `
                     <div class="moves-summary" style="margin-bottom:8px;">
-                      <b>对手角色</b> ${def.codename} ｜ <b>秘卷</b> ${SECRET_SCROLLS[scrollId].name}
+                      <b>${isKof ? '对手阵容' : '对手角色'}</b> ${
+                        isKof
+                          ? team
+                              .map((id, i) => `${i + 1}.${FIGHTER_ROSTER[id]?.codename ?? id}`)
+                              .join(' → ')
+                          : def.codename
+                      } ｜ <b>秘卷</b> ${SECRET_SCROLLS[scrollId].name}
                     </div>
                   `
               }
@@ -1073,6 +1309,10 @@ export class GameUI {
             <span class="room-code-label">房间码</span>
             <span class="room-code-value">${escapeHtml(room.roomCode)}</span>
             <button class="choice-pill active" id="btn-copy-invite">${this.copiedInviteFlag ? '已复制链接!' : '复制邀请链接'}</button>
+            <div class="format-toggle-group">
+              <button class="format-btn ${!isKof ? 'active' : ''}" data-room-format="single" ${isHost ? '' : 'disabled'}>1v1 单挑</button>
+              <button class="format-btn ${isKof ? 'kof-active' : ''}" data-room-format="kof" ${isHost ? '' : 'disabled'}>KOF 3v3 擂台</button>
+            </div>
           </div>
           <div class="room-meta-cluster">
             <span class="online-status-dot ${statusClass}">${statusTextMap[snap.connectionStatus]}</span>
@@ -1091,12 +1331,16 @@ export class GameUI {
         ${snap.lastError ? `<div class="online-error-bar">${escapeHtml(snap.lastError)}</div>` : ''}
         <div class="versus-grid">
           ${renderRoomSlotCard(0)}
-          <div class="vs-emblem">VS</div>
+          <div class="vs-emblem">${isKof ? 'KOF' : 'VS'}</div>
           ${renderRoomSlotCard(1)}
         </div>
         <div class="lobby-footer">
           <div class="controls-cheatsheet">
-            联机回滚同步（GGPO Rollback）：双方都使用 <b>P1 键位</b>（<kbd>WASD</kbd> + <kbd>J/U/I/O/L/K</kbd>）或触屏轮盘控制自己角色！
+            ${
+              isKof
+                ? `<b>KOF 3v3 擂台制</b>：每人选 3 名不同角色（单方不可重复，允许双方重复），胜者保留剩血(+15%回复)与奥义豆守擂，败者换下一位满血迎战！双方均使用 <b>P1 键位</b> 控制！`
+                : `联机回滚同步（GGPO Rollback）：双方都使用 <b>P1 键位</b>（<kbd>WASD</kbd> + <kbd>J/U/I/O/L/K</kbd>）或触屏轮盘控制自己角色！`
+            }
           </div>
           <button class="start-duel-btn ${me?.ready ? 'ready-active' : ''}" id="btn-toggle-ready" ${canReady ? '' : 'disabled'}>
             ${
@@ -1132,12 +1376,65 @@ export class GameUI {
         this.online.leaveRoom();
       });
 
+      this.lobbyModal.querySelectorAll('[data-room-format]').forEach((el) =>
+        el.addEventListener('click', () => {
+          if (!isHost || !me) return;
+          const nextFormat = (el as HTMLElement).dataset.roomFormat as OnlineMatchFormat;
+          this.onlineMatchFormat = nextFormat;
+          const team = this.normalizeDraftTeam(me.teamFighterIds, me.fighterId);
+          this.online.updateLoadout(me.fighterId, me.scrollId as SecretScrollId, undefined, {
+            teamFighterIds: [...team],
+            matchFormat: nextFormat,
+          });
+        })
+      );
+
+      this.lobbyModal.querySelectorAll('[data-kof-slot]').forEach((el) =>
+        el.addEventListener('click', () => {
+          const idx = Number((el as HTMLElement).dataset.kofSlot) as 0 | 1 | 2;
+          this.onlineKofEditSlot = idx;
+          this.renderLobbyContents();
+        })
+      );
+
+      this.lobbyModal.querySelectorAll('[data-kof-swap]').forEach((el) =>
+        el.addEventListener('click', () => {
+          if (!me) return;
+          const i = Number((el as HTMLElement).dataset.kofSwap);
+          const team = this.normalizeDraftTeam(me.teamFighterIds, me.fighterId);
+          const tmp = team[i];
+          team[i] = team[i + 1];
+          team[i + 1] = tmp;
+          this.onlineDraftTeam = [...team] as [string, string, string];
+          this.onlineDraftFighterId = team[0];
+          this.online.updateLoadout(team[0], me.scrollId as SecretScrollId, undefined, {
+            teamFighterIds: [...team],
+          });
+        })
+      );
+
       this.lobbyModal.querySelectorAll('[data-online-room-char]').forEach((el) =>
         el.addEventListener('click', () => {
           const fighterId = (el as HTMLElement).dataset.onlineRoomChar!;
-          this.onlineDraftFighterId = fighterId;
           const scrollId = (me?.scrollId ?? this.onlineDraftScrollId) as SecretScrollId;
-          this.online.updateLoadout(fighterId, scrollId);
+          if (isKof) {
+            const team = this.normalizeDraftTeam(me?.teamFighterIds, me?.fighterId);
+            const existingIdx = team.indexOf(fighterId);
+            if (existingIdx !== -1 && existingIdx !== this.onlineKofEditSlot) return;
+            team[this.onlineKofEditSlot] = fighterId;
+            this.onlineDraftTeam = [...team] as [string, string, string];
+            this.onlineDraftFighterId = team[0];
+            this.online.updateLoadout(team[0], scrollId, undefined, {
+              teamFighterIds: [...team],
+            });
+          } else {
+            this.onlineDraftFighterId = fighterId;
+            this.onlineDraftTeam = this.normalizeDraftTeam(
+              [fighterId, ...this.onlineDraftTeam],
+              fighterId
+            );
+            this.online.updateLoadout(fighterId, scrollId);
+          }
         })
       );
 
@@ -1145,8 +1442,11 @@ export class GameUI {
         el.addEventListener('click', () => {
           const scrollId = (el as HTMLElement).dataset.onlineRoomScroll as SecretScrollId;
           this.onlineDraftScrollId = scrollId;
-          const fighterId = me?.fighterId ?? this.onlineDraftFighterId;
-          this.online.updateLoadout(fighterId, scrollId);
+          const team = this.normalizeDraftTeam(me?.teamFighterIds, me?.fighterId);
+          const fighterId = isKof ? team[0] : me?.fighterId ?? this.onlineDraftFighterId;
+          this.online.updateLoadout(fighterId, scrollId, undefined, {
+            teamFighterIds: [...team],
+          });
         })
       );
 
@@ -1155,7 +1455,10 @@ export class GameUI {
           if (!isHost || !me) return;
           const delay = Number((el as HTMLElement).dataset.roomDelay);
           this.onlineInputDelay = delay;
-          this.online.updateLoadout(me.fighterId, me.scrollId as SecretScrollId, delay);
+          const team = this.normalizeDraftTeam(me.teamFighterIds, me.fighterId);
+          this.online.updateLoadout(me.fighterId, me.scrollId as SecretScrollId, delay, {
+            teamFighterIds: [...team],
+          });
         })
       );
 
@@ -1170,8 +1473,13 @@ export class GameUI {
     }
 
     // ================= VIEW A: ONLINE HUB (CONNECT / MATCHMAKE / ROOM) =================
-    const draftDef = FIGHTER_ROSTER[this.onlineDraftFighterId] ?? FIGHTER_LIST[0];
+    const isKofDraft = this.onlineMatchFormat === 'kof';
+    const draftFocusId = isKofDraft
+      ? this.onlineDraftTeam[this.onlineKofEditSlot]
+      : this.onlineDraftFighterId;
+    const draftDef = FIGHTER_ROSTER[draftFocusId] ?? FIGHTER_LIST[0];
     const connected = snap.connectionStatus === 'connected';
+    const queueLabel = snap.queueFormat === 'kof' ? 'KOF 3v3' : '1v1';
 
     this.lobbyModal.innerHTML = `
       ${headerHtml}
@@ -1196,16 +1504,32 @@ export class GameUI {
       }
 
       <div class="versus-grid online-hub-grid">
-        <div class="select-card p1 mine-slot">
+        <div class="select-card p1 mine-slot ${isKofDraft ? 'kof-card' : ''}">
           <div class="card-art"><img src="${draftDef.assets.portraitUrl}" alt="${draftDef.codename}" /></div>
           <div class="card-info">
-            <h3>出战预设 · ${draftDef.codename}</h3>
+            <h3>${isKofDraft ? `KOF 3人阵容 · ${draftDef.codename}` : `出战预设 · ${draftDef.codename}`}</h3>
             <div class="card-sub">${draftDef.title}</div>
+            ${
+              isKofDraft
+                ? `
+                  ${this.renderKofLineupStrip(this.onlineDraftTeam, true)}
+                  <div class="kof-hint-line">正在编辑 <b>第${this.onlineKofEditSlot + 1}位(${KOF_SLOT_LABELS[this.onlineKofEditSlot]})</b> · 单方阵容不可重复（允许双方重复），点 ⇄ 调顺序</div>
+                `
+                : ''
+            }
             <div class="roster-pills">
-              ${FIGHTER_LIST.map(
-                (f) =>
-                  `<button class="choice-pill ${this.onlineDraftFighterId === f.id ? 'active' : ''}" data-hub-char="${f.id}">${f.codename}</button>`
-              ).join('')}
+              ${
+                isKofDraft
+                  ? this.renderKofRosterPills(
+                      this.onlineDraftTeam,
+                      this.onlineKofEditSlot,
+                      'data-hub-char'
+                    )
+                  : FIGHTER_LIST.map(
+                      (f) =>
+                        `<button class="choice-pill ${this.onlineDraftFighterId === f.id ? 'active' : ''}" data-hub-char="${f.id}">${f.codename}</button>`
+                    ).join('')
+              }
             </div>
             <div class="scroll-pills">
               ${(Object.keys(SECRET_SCROLLS) as SecretScrollId[])
@@ -1222,23 +1546,44 @@ export class GameUI {
           </div>
         </div>
 
-        <div class="vs-emblem">NET</div>
+        <div class="vs-emblem">${isKofDraft ? 'KOF' : 'NET'}</div>
 
         <div class="online-actions-panel">
+          <div class="online-action-box format-box">
+            <div class="format-header-row">
+              <h4>联机赛制 · MODE</h4>
+              <div class="format-toggle-group">
+                <button class="format-btn ${!isKofDraft ? 'active' : ''}" data-hub-format="single">1v1 单挑</button>
+                <button class="format-btn ${isKofDraft ? 'kof-active' : ''}" data-hub-format="kof">KOF 3v3 擂台</button>
+              </div>
+            </div>
+            <p class="format-rule-desc">
+              ${
+                isKofDraft
+                  ? '每人选 3 名不同角色（单方不可重复，允许双方重复），擂台车轮战：胜者保留剩血(+15%回复)与奥义豆守擂，败者换人满血登场！'
+                  : '经典 1v1 单角色决斗场，60fps 确定性回滚帧同步。'
+              }
+            </p>
+          </div>
+
           <div class="online-action-box">
             <h4>快速匹配 · QUICK MATCH</h4>
-            <p>自动与当前在线对手配对进入 1v1 回滚同步决斗场。</p>
+            <p>${
+              isKofDraft
+                ? '自动配对 KOF 3v3 擂台赛对手，进入房间后仍可调整 3 人阵容与顺序。'
+                : '自动与当前在线对手配对进入 1v1 回滚同步决斗场。'
+            }</p>
             ${
               snap.inQueue
-                ? `<button class="start-duel-btn queue-active" id="btn-cancel-match">匹配中 (${snap.queueSize}人排队) · 点击取消</button>`
-                : `<button class="start-duel-btn" id="btn-quick-match" ${connected ? '' : 'disabled'}>一键快速匹配</button>`
+                ? `<button class="start-duel-btn queue-active" id="btn-cancel-match">匹配中 [${queueLabel}] (${snap.queueSize}人排队) · 点击取消</button>`
+                : `<button class="start-duel-btn" id="btn-quick-match" ${connected ? '' : 'disabled'}>一键快速匹配 (${isKofDraft ? 'KOF 3v3' : '1v1'})</button>`
             }
           </div>
 
           <div class="online-action-box">
             <h4>好友开黑 · PRIVATE ROOM</h4>
             <div class="online-room-actions">
-              <button class="tab-btn selected" id="btn-create-room" ${connected ? '' : 'disabled'}>创建房间 (生成房间码)</button>
+              <button class="tab-btn selected" id="btn-create-room" ${connected ? '' : 'disabled'}>创建${isKofDraft ? ' KOF 3v3 ' : ' 1v1 '}房间 (生成房间码)</button>
               <div class="join-row">
                 <input id="online-room-code-input" class="online-input code" type="text" maxlength="6" value="${escapeHtml(this.onlineJoinCodeInput)}" placeholder="输入6位房间码" />
                 <button class="tab-btn" id="btn-join-room" ${connected ? '' : 'disabled'}>加入房间</button>
@@ -1287,9 +1632,52 @@ export class GameUI {
       this.online.connect(nextUrl);
     });
 
+    this.lobbyModal.querySelectorAll('[data-hub-format]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const nextFormat = (el as HTMLElement).dataset.hubFormat as OnlineMatchFormat;
+        if (this.onlineMatchFormat !== nextFormat) {
+          this.onlineMatchFormat = nextFormat;
+          if (snap.inQueue) {
+            this.online.cancelQuickMatch();
+          }
+          this.renderLobbyContents();
+        }
+      })
+    );
+
+    this.lobbyModal.querySelectorAll('[data-kof-slot]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.onlineKofEditSlot = Number((el as HTMLElement).dataset.kofSlot) as 0 | 1 | 2;
+        this.renderLobbyContents();
+      })
+    );
+
+    this.lobbyModal.querySelectorAll('[data-kof-swap]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const i = Number((el as HTMLElement).dataset.kofSwap);
+        const tmp = this.onlineDraftTeam[i];
+        this.onlineDraftTeam[i] = this.onlineDraftTeam[i + 1];
+        this.onlineDraftTeam[i + 1] = tmp;
+        this.onlineDraftFighterId = this.onlineDraftTeam[0];
+        this.renderLobbyContents();
+      })
+    );
+
     this.lobbyModal.querySelectorAll('[data-hub-char]').forEach((el) =>
       el.addEventListener('click', () => {
-        this.onlineDraftFighterId = (el as HTMLElement).dataset.hubChar!;
+        const fighterId = (el as HTMLElement).dataset.hubChar!;
+        if (isKofDraft) {
+          const existingIdx = this.onlineDraftTeam.indexOf(fighterId);
+          if (existingIdx !== -1 && existingIdx !== this.onlineKofEditSlot) return;
+          this.onlineDraftTeam[this.onlineKofEditSlot] = fighterId;
+          this.onlineDraftFighterId = this.onlineDraftTeam[0];
+        } else {
+          this.onlineDraftFighterId = fighterId;
+          this.onlineDraftTeam = this.normalizeDraftTeam(
+            [fighterId, ...this.onlineDraftTeam],
+            fighterId
+          );
+        }
         this.renderLobbyContents();
       })
     );
@@ -1308,7 +1696,12 @@ export class GameUI {
 
     this.lobbyModal.querySelector('#btn-quick-match')?.addEventListener('click', () => {
       if (nickInput) this.online.setNickname(nickInput.value);
-      this.online.startQuickMatch(this.onlineDraftFighterId, this.onlineDraftScrollId);
+      this.online.startQuickMatch(
+        isKofDraft ? this.onlineDraftTeam[0] : this.onlineDraftFighterId,
+        this.onlineDraftScrollId,
+        this.onlineMatchFormat,
+        [...this.onlineDraftTeam]
+      );
     });
 
     this.lobbyModal.querySelector('#btn-cancel-match')?.addEventListener('click', () => {
@@ -1318,9 +1711,11 @@ export class GameUI {
     this.lobbyModal.querySelector('#btn-create-room')?.addEventListener('click', () => {
       if (nickInput) this.online.setNickname(nickInput.value);
       this.online.createRoom(
-        this.onlineDraftFighterId,
+        isKofDraft ? this.onlineDraftTeam[0] : this.onlineDraftFighterId,
         this.onlineDraftScrollId,
-        this.onlineInputDelay
+        this.onlineInputDelay,
+        this.onlineMatchFormat,
+        [...this.onlineDraftTeam]
       );
     });
 
@@ -1328,7 +1723,12 @@ export class GameUI {
       if (nickInput) this.online.setNickname(nickInput.value);
       const code = (codeInput?.value ?? this.onlineJoinCodeInput).trim();
       this.onlineJoinCodeInput = code.toUpperCase();
-      this.online.joinRoom(code, this.onlineDraftFighterId, this.onlineDraftScrollId);
+      this.online.joinRoom(
+        code,
+        isKofDraft ? this.onlineDraftTeam[0] : this.onlineDraftFighterId,
+        this.onlineDraftScrollId,
+        [...this.onlineDraftTeam]
+      );
     });
   }
 
@@ -1345,6 +1745,11 @@ export class GameUI {
   }
 
   public update(): void {
+    const hudKey = this.computeHudSyncKey();
+    if (hudKey !== this.lastHudSyncKey) {
+      this.syncFighterStaticHUD();
+    }
+
     const [f1, f2] = this.sim.fighters;
 
     this.updateFighterHudSide(
@@ -1405,6 +1810,74 @@ export class GameUI {
     const controlledSlot = this.sim.mode === 'online' ? this.online.getLocalSlot() : 0;
     this.updateSkillWheel(this.sim.fighters[controlledSlot]);
     this.updateOnlineBattleOverlay();
+    this.updateKofRoundBanner();
+  }
+
+  private updateKofRoundBanner(): void {
+    if (
+      this.sim.matchFormat !== 'kof' ||
+      this.sim.roundOver ||
+      this.sim.kofPhase === 'fighting'
+    ) {
+      this.kofRoundBanner.classList.remove('visible');
+      return;
+    }
+
+    this.kofRoundBanner.classList.add('visible');
+
+    if (this.sim.kofPhase === 'ko_pause') {
+      const pending = this.sim.kofPendingNext;
+      const reason = pending?.byTimeOver
+        ? 'TIME OVER!'
+        : pending?.byUltimate
+        ? '奥义 K.O.!'
+        : 'K.O.!';
+      this.setText(this.kofBannerTitle, `ROUND ${this.sim.kofRoundNumber} · ${reason}`);
+
+      if (!pending || pending.winnerSlot === 'draw') {
+        const p1Next =
+          FIGHTER_ROSTER[this.sim.teamRosters[0][this.sim.teamEliminated[0]]]?.codename ?? '下一位';
+        const p2Next =
+          FIGHTER_ROSTER[this.sim.teamRosters[1][this.sim.teamEliminated[1]]]?.codename ?? '下一位';
+        this.setText(this.kofBannerSub, '双方平局同时退场！');
+        this.setText(this.kofBannerNext, `下一组挑战者：${p1Next} VS ${p2Next} 即将上场!`);
+      } else {
+        const winSlot = pending.winnerSlot;
+        const loseSlot: 0 | 1 = winSlot === 0 ? 1 : 0;
+        const winFighter = this.sim.fighters[winSlot];
+        const nextIdx = this.sim.teamEliminated[loseSlot];
+        const nextFighter =
+          FIGHTER_ROSTER[this.sim.teamRosters[loseSlot][nextIdx]] ?? FIGHTER_LIST[0];
+        const winLabel = winSlot === 0 ? 'P1' : 'P2';
+        const loseLabel = loseSlot === 0 ? 'P1' : 'P2';
+        const hpSummary =
+          pending.healAmount > 0
+            ? `剩血 ${pending.survivorHpBefore} + 守擂回复 ${pending.healAmount} HP`
+            : `满血 ${winFighter.def.maxHp} HP 守擂`;
+        this.setText(
+          this.kofBannerSub,
+          `${winLabel} · ${winFighter.def.codename} 守擂成功（${hpSummary}）`
+        );
+        this.setText(
+          this.kofBannerNext,
+          `${loseLabel} 第 ${nextIdx + 1}/${KOF_TEAM_SIZE} 位「${nextFighter.codename}」即将登场!`
+        );
+      }
+      return;
+    }
+
+    // round_intro
+    const isFightCue = this.sim.kofPhaseTimer <= 20;
+    const [f1, f2] = this.sim.fighters;
+    this.setText(
+      this.kofBannerTitle,
+      isFightCue ? 'FIGHT!!' : `KOF · ROUND ${this.sim.kofRoundNumber}`
+    );
+    this.setText(
+      this.kofBannerSub,
+      `P1 ${f1.def.codename} (${f1.hp} HP)  VS  P2 ${f2.def.codename} (${f2.hp} HP)`
+    );
+    this.setText(this.kofBannerNext, isFightCue ? '擂台开打!' : 'READY... 双方准备迎战!');
   }
 
   private updateOnlineBattleOverlay(): void {
@@ -1416,7 +1889,8 @@ export class GameUI {
 
     const snap = this.online.getSnapshot();
     const diag = snap.diagnostics;
-    const roomTag = snap.room ? `房 ${snap.room.roomCode}` : 'ONLINE';
+    const modePrefix = this.sim.matchFormat === 'kof' ? 'KOF · ' : '';
+    const roomTag = snap.room ? `${modePrefix}房 ${snap.room.roomCode}` : `${modePrefix}ONLINE`;
 
     this.netHudPill.classList.add('visible');
     this.netHudPill.classList.toggle('danger', Boolean(snap.desyncAlert));
@@ -1445,7 +1919,8 @@ export class GameUI {
     if (snap.isCountdownActive && snap.countdownRemainingMs > 0) {
       const sec = Math.ceil(snap.countdownRemainingMs / 1000);
       const sideLabel = snap.localSlot === 0 ? '你在左侧 · P1' : '你在右侧 · P2';
-      this.setText(this.onlineCountdownEl, `${sec} · ${sideLabel}`);
+      const kofTag = this.sim.matchFormat === 'kof' ? 'KOF 3v3 · ' : '';
+      this.setText(this.onlineCountdownEl, `${kofTag}${sec} · ${sideLabel}`);
       this.onlineCountdownEl.classList.add('visible');
     } else {
       this.onlineCountdownEl.classList.remove('visible');

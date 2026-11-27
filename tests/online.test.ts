@@ -13,7 +13,12 @@ import {
   PROTOCOL_VERSION,
   type ServerMessage,
 } from '../shared/protocol.ts';
-import { BattleSimulation } from '../src/combat/BattleSimulation';
+import {
+  BattleSimulation,
+  KOF_KO_PAUSE_FRAMES,
+  KOF_ROUND_INTRO_FRAMES,
+  KOF_VICTORY_HEAL_RATIO,
+} from '../src/combat/BattleSimulation';
 import { InputManager } from '../src/core/InputManager';
 import { RollbackEngine, type IncomingInputBundle } from '../src/net/RollbackEngine';
 import { startGameServer } from '../server/index.ts';
@@ -563,11 +568,384 @@ async function testEndToEndWebSocketServer(): Promise<void> {
   }
 }
 
+function testKofGauntletSimulationAndRollback(): void {
+  const input = new InputManager();
+  // Cross-side duplicates allowed (both P1 & P2 pick shawshank_citrus & canele_duelist),
+  // while each player's own 3-fighter team must be distinct!
+  const p1Team = ['shawshank_citrus', 'drill_breaker', 'tarot_mystic'];
+  const p2Team = ['shawshank_citrus', 'canele_duelist', 'tarot_mystic'];
+
+  // Verify BattleSimulation also deduplicates if duplicate single-side IDs are passed directly
+  const dedupeCheck = new BattleSimulation(new InputManager(), {
+    mode: 'online',
+    matchFormat: 'kof',
+    p1FighterId: 'shawshank_citrus',
+    p2FighterId: 'shawshank_citrus',
+    p1Team: ['shawshank_citrus', 'shawshank_citrus', 'shawshank_citrus'],
+    p2Team: ['tarot_mystic', 'tarot_mystic', 'canele_duelist'],
+    p1Scroll: 'earth_slam',
+    p2Scroll: 'super_armor',
+    aiDifficulty: 'normal',
+  });
+  assert.equal(
+    new Set(dedupeCheck.teamRosters[0]).size,
+    3,
+    'Single-side KOF team must never contain duplicates'
+  );
+  assert.equal(
+    new Set(dedupeCheck.teamRosters[1]).size,
+    3,
+    'Single-side KOF team must never contain duplicates'
+  );
+
+  const sim = new BattleSimulation(input, {
+    mode: 'online',
+    matchFormat: 'kof',
+    p1FighterId: p1Team[0],
+    p2FighterId: p2Team[0],
+    p1Team,
+    p2Team,
+    p1Scroll: 'earth_slam',
+    p2Scroll: 'super_armor',
+    aiDifficulty: 'normal',
+  });
+
+  assert.equal(sim.matchFormat, 'kof');
+  assert.deepEqual(sim.teamRosters[0], p1Team);
+  assert.deepEqual(sim.teamRosters[1], p2Team);
+  assert.deepEqual(sim.teamEliminated, [0, 0]);
+  assert.equal(sim.kofRoundNumber, 1);
+  assert.equal(sim.fighters[0].def.id, 'shawshank_citrus');
+  assert.equal(sim.fighters[1].def.id, 'shawshank_citrus');
+
+  // Position fighters face-to-face for deterministic melee KO of P2's 1st fighter
+  sim.fighters[0].pos.x = 700;
+  sim.fighters[0].pos.y = 500;
+  sim.fighters[0].facing = 1;
+  sim.fighters[0].hp = 600;
+  sim.fighters[0].trailHp = 600;
+  sim.fighters[0].chakraDots = 3;
+
+  sim.fighters[1].pos.x = 765;
+  sim.fighters[1].pos.y = 500;
+  sim.fighters[1].facing = -1;
+  sim.fighters[1].hp = 10;
+  sim.fighters[1].trailHp = 10;
+
+  const snapPreKo = sim.saveState();
+  const recordedInputs: Array<[number, number]> = [];
+  const atkPress = packFrameInput({
+    qx: 0,
+    qy: 0,
+    heldMask: BUTTON_BITS.attack,
+    pulseMask: BUTTON_BITS.attack,
+  });
+
+  // Trigger KO of P2's 1st fighter via real 1A attack
+  for (let i = 0; i < 20; i++) {
+    const p0In = i === 0 ? atkPress : NEUTRAL_PACKED_INPUT;
+    recordedInputs.push([p0In, NEUTRAL_PACKED_INPUT]);
+    sim.tickWithInputs(p0In, NEUTRAL_PACKED_INPUT);
+    if (sim.kofPhase === 'ko_pause') break;
+  }
+
+  assert.equal(sim.kofPhase, 'ko_pause', 'First KO in KOF must enter ko_pause, not end match');
+  assert.equal(sim.roundOver, false, 'Match must stay alive while P2 still has 2 fighters left');
+  assert.deepEqual(sim.teamEliminated, [0, 1]);
+  const expectedHeal = Math.round(sim.fighters[0].def.maxHp * KOF_VICTORY_HEAL_RATIO);
+  assert.equal(sim.kofPendingNext?.winnerSlot, 0);
+  assert.equal(sim.kofPendingNext?.healAmount, expectedHeal);
+
+  // Advance across the entire ko_pause + round_intro transition into Round 2 fighting!
+  const transitionTicks = KOF_KO_PAUSE_FRAMES + KOF_ROUND_INTRO_FRAMES + 4;
+  for (let i = 0; i < transitionTicks; i++) {
+    recordedInputs.push([NEUTRAL_PACKED_INPUT, NEUTRAL_PACKED_INPUT]);
+    sim.tickWithInputs(NEUTRAL_PACKED_INPUT, NEUTRAL_PACKED_INPUT);
+    if (sim.kofRoundNumber === 2 && sim.kofPhase === 'fighting') break;
+  }
+
+  assert.equal(sim.kofRoundNumber, 2);
+  assert.equal(sim.kofPhase, 'fighting');
+  assert.equal(sim.fighters[0].def.id, 'shawshank_citrus', 'P1 winner must stay on stage');
+  assert.equal(sim.fighters[0].hp, 600 + expectedHeal, 'Winner keeps remaining HP + 15% KOF heal');
+  assert.equal(sim.fighters[0].chakraDots, 3, 'Winner carries over chakra dots across rounds');
+  assert.equal(sim.fighters[1].def.id, 'canele_duelist', 'P2 must advance to 2nd fighter');
+  assert.equal(sim.fighters[1].hp, sim.fighters[1].def.maxHp, 'Challenger enters at full HP');
+  assert.equal(sim.roundTimerFrames, 60 * 60, 'Round timer resets to 60s');
+
+  const checksumRound2Fighting = sim.computeChecksum();
+
+  // Rollback across the KO + fighter-swap boundary and verify bit-exact determinism!
+  sim.loadState(snapPreKo);
+  assert.equal(sim.kofRoundNumber, 1);
+  assert.equal(sim.fighters[1].def.id, 'shawshank_citrus');
+  sim.suppressPresentation = true;
+  for (const [p0In, p1In] of recordedInputs) {
+    sim.tickWithInputs(p0In, p1In);
+  }
+  sim.suppressPresentation = false;
+  assert.equal(
+    sim.computeChecksum(),
+    checksumRound2Fighting,
+    'Rollback across KOF KO + fighter swap must be 100% bit-exact'
+  );
+
+  // Round 2: P2 (canele_duelist) eliminates P1's 1st fighter -> P1 sends 2nd fighter (drill_breaker)!
+  sim.fighters[0].pos.x = 700;
+  sim.fighters[0].pos.y = 500;
+  sim.fighters[0].hp = 10;
+  sim.fighters[1].pos.x = 765;
+  sim.fighters[1].pos.y = 500;
+  sim.fighters[1].facing = -1;
+  sim.fighters[1].hp = 720;
+
+  for (let i = 0; i < 20; i++) {
+    sim.tickWithInputs(NEUTRAL_PACKED_INPUT, i === 0 ? atkPress : NEUTRAL_PACKED_INPUT);
+    if (sim.kofPhase === 'ko_pause') break;
+  }
+  assert.equal(sim.roundOver, false);
+  assert.deepEqual(sim.teamEliminated, [1, 1]);
+
+  for (let i = 0; i < transitionTicks; i++) {
+    sim.tickWithInputs(NEUTRAL_PACKED_INPUT, NEUTRAL_PACKED_INPUT);
+    if (sim.kofRoundNumber === 3 && sim.kofPhase === 'fighting') break;
+  }
+  assert.equal(sim.kofRoundNumber, 3);
+  assert.equal(sim.fighters[0].def.id, 'drill_breaker', 'P1 2nd fighter enters');
+  assert.equal(sim.fighters[0].hp, sim.fighters[0].def.maxHp, 'P1 2nd fighter enters fresh at full HP');
+  assert.equal(sim.fighters[1].def.id, 'canele_duelist', 'P2 winner stays on stage');
+
+  // Round 3: P1 eliminates P2's 2nd fighter -> P2 sends 3rd fighter (tarot_mystic)
+  sim.fighters[0].pos.x = 700;
+  sim.fighters[0].pos.y = 500;
+  sim.fighters[0].facing = 1;
+  sim.fighters[1].pos.x = 765;
+  sim.fighters[1].pos.y = 500;
+  sim.fighters[1].hp = 10;
+  for (let i = 0; i < 20; i++) {
+    sim.tickWithInputs(i === 0 ? atkPress : NEUTRAL_PACKED_INPUT, NEUTRAL_PACKED_INPUT);
+    if (sim.kofPhase === 'ko_pause') break;
+  }
+  assert.deepEqual(sim.teamEliminated, [1, 2]);
+  assert.equal(sim.roundOver, false);
+
+  for (let i = 0; i < transitionTicks; i++) {
+    sim.tickWithInputs(NEUTRAL_PACKED_INPUT, NEUTRAL_PACKED_INPUT);
+    if (sim.kofRoundNumber === 4 && sim.kofPhase === 'fighting') break;
+  }
+  assert.equal(sim.kofRoundNumber, 4);
+  assert.equal(sim.fighters[1].def.id, 'tarot_mystic');
+
+  // Round 4: P1 eliminates P2's 3rd (last) fighter -> Match officially ends, P1 wins with 2/3 left!
+  sim.fighters[0].pos.x = 700;
+  sim.fighters[0].pos.y = 500;
+  sim.fighters[0].facing = 1;
+  sim.fighters[1].pos.x = 765;
+  sim.fighters[1].pos.y = 500;
+  sim.fighters[1].hp = 10;
+  for (let i = 0; i < 20; i++) {
+    sim.tickWithInputs(i === 0 ? atkPress : NEUTRAL_PACKED_INPUT, NEUTRAL_PACKED_INPUT);
+    if (sim.roundOver) break;
+  }
+  assert.equal(sim.roundOver, true, 'Defeating 3rd fighter must end KOF match');
+  assert.equal(sim.winnerSlot, 0);
+  assert.deepEqual(sim.teamEliminated, [1, 3]);
+  assert.equal(sim.lastKoEvent?.isKofFinal, true);
+  assert.equal(sim.lastKoEvent?.remainingTeamCount, 2);
+
+  // Verify KOF Time-Over Draw advances both teams and ends in draw on final fighter
+  sim.restartMatch();
+  assert.equal(sim.kofRoundNumber, 1);
+  assert.deepEqual(sim.teamEliminated, [0, 0]);
+  sim.roundTimerFrames = 1;
+  sim.tickWithInputs(NEUTRAL_PACKED_INPUT, NEUTRAL_PACKED_INPUT);
+  assert.equal(sim.roundOver, false);
+  assert.deepEqual(sim.teamEliminated, [1, 1], 'Time-over draw eliminates both current fighters');
+  assert.equal(sim.kofPhase, 'ko_pause');
+
+  console.log('[PASS] 5. KOF 3v3 gauntlet simulation, unique-per-side rule, HP/chakra carryover & cross-round rollback parity');
+}
+
+async function testEndToEndKofServer(): Promise<void> {
+  const srv = await startGameServer({ port: 0, host: '127.0.0.1', distDir: null, quiet: true });
+
+  try {
+    const c1 = await TestWsClient.connect(srv.wsUrl);
+    const c2 = await TestWsClient.connect(srv.wsUrl);
+    c1.send({ type: 'hello', protocolVersion: PROTOCOL_VERSION, nickname: '拳皇一号' });
+    c2.send({ type: 'hello', protocolVersion: PROTOCOL_VERSION, nickname: '拳皇二号' });
+    await c1.waitFor('welcome');
+    await c2.waitFor('welcome');
+
+    // Identical 3-fighter teams across P1 & P2 (cross-side duplicates allowed),
+    // but each player's own 3 picks must be unique!
+    const p1Team = ['shawshank_citrus', 'drill_breaker', 'tarot_mystic'];
+    const p2Team = ['shawshank_citrus', 'drill_breaker', 'tarot_mystic'];
+
+    // Also verify server deduplicates if single-side duplicates are sent on create_room
+    c1.send({
+      type: 'create_room',
+      matchFormat: 'kof',
+      fighterId: 'shawshank_citrus',
+      teamFighterIds: ['shawshank_citrus', 'shawshank_citrus', 'tarot_mystic'],
+      scrollId: 'earth_slam',
+      inputDelay: 2,
+    });
+    const r1 = await c1.waitFor('room_state');
+    assert.equal(r1.room.matchFormat, 'kof');
+    assert.equal(
+      new Set(r1.room.players[0]?.teamFighterIds).size,
+      3,
+      'Server must guarantee 3 distinct fighters per side on create_room'
+    );
+
+    // Update P1 to valid 3 distinct fighters
+    c1.send({
+      type: 'update_loadout',
+      fighterId: p1Team[0],
+      teamFighterIds: p1Team,
+      scrollId: 'earth_slam',
+    });
+    const r1Clean = await c1.waitFor(
+      'room_state',
+      (m) => m.room.players[0]?.teamFighterIds[1] === 'drill_breaker'
+    );
+    assert.deepEqual(r1Clean.room.players[0]?.teamFighterIds, p1Team);
+
+    // Join P2 with the exact same 3 distinct fighters as P1 (cross-side mirror allowed!)
+    c2.send({
+      type: 'join_room',
+      roomCode: r1.room.roomCode,
+      fighterId: p2Team[0],
+      teamFighterIds: p2Team,
+      scrollId: 'super_armor',
+    });
+    const r2Joined = await c2.waitFor('room_state');
+    await c1.waitFor('room_state');
+    assert.equal(r2Joined.room.matchFormat, 'kof');
+    assert.deepEqual(r2Joined.room.players[0]?.teamFighterIds, p1Team);
+    assert.deepEqual(r2Joined.room.players[1]?.teamFighterIds, p2Team);
+
+    // Server must reject single-side duplicate loadout updates in KOF mode!
+    c2.send({
+      type: 'update_loadout',
+      fighterId: 'shawshank_citrus',
+      teamFighterIds: ['shawshank_citrus', 'shawshank_citrus', 'tarot_mystic'],
+      scrollId: 'super_armor',
+    });
+    const dupErr = await c2.waitFor('error', (m) => m.code === 'DUPLICATE_TEAM_FIGHTER');
+    assert.equal(dupErr.code, 'DUPLICATE_TEAM_FIGHTER');
+
+    // Host toggles format -> ready resets -> toggles back to KOF
+    c2.send({ type: 'set_ready', ready: true });
+    await c2.waitFor('room_state', (m) => m.room.players[1]?.ready === true);
+    await c1.waitFor('room_state', (m) => m.room.players[1]?.ready === true);
+
+    c1.send({
+      type: 'update_loadout',
+      fighterId: p1Team[0],
+      teamFighterIds: p1Team,
+      scrollId: 'earth_slam',
+      matchFormat: 'single',
+    });
+    const switchedSingle = await c2.waitFor('room_state', (m) => m.room.matchFormat === 'single');
+    await c1.waitFor('room_state', (m) => m.room.matchFormat === 'single');
+    assert.equal(switchedSingle.room.players[1]?.ready, false, 'Switching room format must reset ready');
+
+    const p1Reordered = ['tarot_mystic', 'shawshank_citrus', 'drill_breaker'];
+    c1.send({
+      type: 'update_loadout',
+      fighterId: p1Reordered[0],
+      teamFighterIds: p1Reordered,
+      scrollId: 'earth_slam',
+      matchFormat: 'kof',
+    });
+    await c1.waitFor('room_state', (m) => m.room.matchFormat === 'kof');
+    await c2.waitFor('room_state', (m) => m.room.matchFormat === 'kof');
+
+    c1.send({ type: 'set_ready', ready: true });
+    c2.send({ type: 'set_ready', ready: true });
+    const ms1 = await c1.waitFor('match_start');
+    const ms2 = await c2.waitFor('match_start');
+    assert.equal(ms1.matchFormat, 'kof');
+    assert.equal(ms2.matchFormat, 'kof');
+    assert.deepEqual(ms1.p1TeamFighterIds, p1Reordered);
+    assert.deepEqual(ms1.p2TeamFighterIds, p2Team);
+    assert.equal(ms1.p1FighterId, 'tarot_mystic');
+    assert.equal(ms1.p2FighterId, 'shawshank_citrus');
+
+    // Verify Quick Match segregates 1v1 queue and KOF queue (and enforces unique-per-side)
+    const qSingle1 = await TestWsClient.connect(srv.wsUrl);
+    const qKof1 = await TestWsClient.connect(srv.wsUrl);
+    const qKof2 = await TestWsClient.connect(srv.wsUrl);
+    for (const [idx, c] of [qSingle1, qKof1, qKof2].entries()) {
+      c.send({ type: 'hello', protocolVersion: PROTOCOL_VERSION, nickname: `队列${idx}` });
+      await c.waitFor('welcome');
+    }
+
+    qSingle1.send({
+      type: 'quick_match',
+      matchFormat: 'single',
+      fighterId: 'drill_breaker',
+      scrollId: 'earth_slam',
+    });
+    const qsSingle = await qSingle1.waitFor('queue_status');
+    assert.equal(qsSingle.inQueue, true);
+    assert.equal(qsSingle.matchFormat, 'single');
+
+    qKof1.send({
+      type: 'quick_match',
+      matchFormat: 'kof',
+      fighterId: 'canele_duelist',
+      teamFighterIds: ['canele_duelist', 'qiyan_mecha', 'drill_breaker'],
+      scrollId: 'chakra_charge',
+    });
+    const qsKof = await qKof1.waitFor('queue_status');
+    assert.equal(qsKof.inQueue, true);
+    assert.equal(qsKof.queueSize, 1);
+    assert.equal(qsKof.matchFormat, 'kof');
+
+    qKof2.send({
+      type: 'quick_match',
+      matchFormat: 'kof',
+      fighterId: 'canele_duelist',
+      teamFighterIds: ['canele_duelist', 'canele_duelist', 'qiyan_mecha'],
+      scrollId: 'super_armor',
+    });
+    const km1 = await qKof1.waitFor('room_state');
+    const km2 = await qKof2.waitFor('room_state');
+    assert.equal(km1.room.roomCode, km2.room.roomCode);
+    assert.equal(km1.room.matchFormat, 'kof');
+    assert.deepEqual(km1.room.players[0]?.teamFighterIds, [
+      'canele_duelist',
+      'qiyan_mecha',
+      'drill_breaker',
+    ]);
+    assert.equal(
+      new Set(km1.room.players[1]?.teamFighterIds).size,
+      3,
+      'Quick Match KOF team must be deduplicated to 3 distinct fighters per side'
+    );
+
+    c1.close();
+    c2.close();
+    qSingle1.close();
+    qKof1.close();
+    qKof2.close();
+
+    console.log('[PASS] 6. End-to-end KOF 3v3 WebSocket server (unique-per-side, cross-side mirror, host format switch, segregated queues)');
+  } finally {
+    await srv.close();
+  }
+}
+
 async function main(): Promise<void> {
   testInputCodec();
   testDeterministicSnapshotRestore();
   testRollbackConvergenceUnderNetworkChaos();
   await testEndToEndWebSocketServer();
+  testKofGauntletSimulationAndRollback();
+  await testEndToEndKofServer();
   console.log('\nALL ONLINE ARCHITECTURE TESTS PASSED!');
 }
 

@@ -2,13 +2,17 @@ import crypto from 'node:crypto';
 import {
   clampInputDelay,
   DEFAULT_INPUT_DELAY,
+  DEFAULT_KOF_FALLBACK_FIGHTERS,
   DISCONNECT_GRACE_MS,
   isRecord,
+  KOF_TEAM_SIZE,
   PROTOCOL_VERSION,
+  sanitizeMatchFormat,
   sanitizeNickname,
   sanitizeRoomCode,
   type ClientMessage,
   type InputBundleMessage,
+  type OnlineMatchFormat,
   type PlayerSlot,
   type RoomPhase,
   type RoomPlayerState,
@@ -29,7 +33,9 @@ interface ClientSession {
   slot: PlayerSlot | null;
   rttMs: number;
   inQueueSince: number | null;
+  queuedMatchFormat: OnlineMatchFormat;
   queuedFighterId: string;
+  queuedTeamFighterIds: string[];
   queuedScrollId: string;
 }
 
@@ -41,6 +47,7 @@ interface RoomMember extends RoomPlayerState {
 interface RoomRecord {
   roomCode: string;
   phase: RoomPhase;
+  matchFormat: OnlineMatchFormat;
   matchId: number;
   hostSlot: PlayerSlot;
   inputDelay: number;
@@ -78,7 +85,9 @@ export class RoomManager {
       slot: null,
       rttMs: 0,
       inQueueSince: null,
+      queuedMatchFormat: 'single',
       queuedFighterId: 'shawshank_citrus',
+      queuedTeamFighterIds: ['shawshank_citrus', 'tarot_mystic', 'canele_duelist'],
       queuedScrollId: 'earth_slam',
     };
 
@@ -294,17 +303,27 @@ export class RoomManager {
 
   private onCreateRoom(
     session: ClientSession,
-    msg: { fighterId: string; scrollId: string; inputDelay?: number }
+    msg: {
+      fighterId: string;
+      teamFighterIds?: string[];
+      scrollId: string;
+      inputDelay?: number;
+      matchFormat?: OnlineMatchFormat;
+    }
   ): void {
     this.removeFromQueue(session, false);
     this.leaveCurrentRoom(session);
 
+    const matchFormat = sanitizeMatchFormat(msg.matchFormat);
+    const primaryFighterId = this.cleanId(msg.fighterId, 'shawshank_citrus');
+    const teamFighterIds = this.cleanTeamIds(msg.teamFighterIds, primaryFighterId);
     const roomCode = this.generateUniqueRoomCode();
     const member: RoomMember = {
       playerId: session.playerId,
       slot: 0,
       nickname: session.nickname,
-      fighterId: this.cleanId(msg.fighterId, 'shawshank_citrus'),
+      fighterId: matchFormat === 'kof' ? teamFighterIds[0] : primaryFighterId,
+      teamFighterIds,
       scrollId: this.cleanId(msg.scrollId, 'earth_slam'),
       ready: false,
       rematchReady: false,
@@ -317,6 +336,7 @@ export class RoomManager {
     const room: RoomRecord = {
       roomCode,
       phase: 'waiting',
+      matchFormat,
       matchId: 0,
       hostSlot: 0,
       inputDelay: clampInputDelay(msg.inputDelay ?? DEFAULT_INPUT_DELAY),
@@ -336,7 +356,7 @@ export class RoomManager {
 
   private onJoinRoom(
     session: ClientSession,
-    msg: { roomCode: string; fighterId: string; scrollId: string }
+    msg: { roomCode: string; fighterId: string; teamFighterIds?: string[]; scrollId: string }
   ): void {
     const code = sanitizeRoomCode(msg.roomCode);
     if (code.length < 4) {
@@ -366,11 +386,14 @@ export class RoomManager {
     this.removeFromQueue(session, false);
     this.leaveCurrentRoom(session);
 
+    const primaryFighterId = this.cleanId(msg.fighterId, 'tarot_mystic');
+    const teamFighterIds = this.cleanTeamIds(msg.teamFighterIds, primaryFighterId);
     const member: RoomMember = {
       playerId: session.playerId,
       slot: openSlot,
       nickname: session.nickname,
-      fighterId: this.cleanId(msg.fighterId, 'tarot_mystic'),
+      fighterId: room.matchFormat === 'kof' ? teamFighterIds[0] : primaryFighterId,
+      teamFighterIds,
       scrollId: this.cleanId(msg.scrollId, 'super_armor'),
       ready: false,
       rematchReady: false,
@@ -393,10 +416,20 @@ export class RoomManager {
 
   private onQuickMatch(
     session: ClientSession,
-    msg: { fighterId: string; scrollId: string }
+    msg: {
+      fighterId: string;
+      teamFighterIds?: string[];
+      scrollId: string;
+      matchFormat?: OnlineMatchFormat;
+    }
   ): void {
     this.leaveCurrentRoom(session);
-    session.queuedFighterId = this.cleanId(msg.fighterId, 'shawshank_citrus');
+    const matchFormat = sanitizeMatchFormat(msg.matchFormat);
+    const primaryFighterId = this.cleanId(msg.fighterId, 'shawshank_citrus');
+    const teamFighterIds = this.cleanTeamIds(msg.teamFighterIds, primaryFighterId);
+    session.queuedMatchFormat = matchFormat;
+    session.queuedFighterId = matchFormat === 'kof' ? teamFighterIds[0] : primaryFighterId;
+    session.queuedTeamFighterIds = teamFighterIds;
     session.queuedScrollId = this.cleanId(msg.scrollId, 'earth_slam');
 
     // Prune dead sessions from queue
@@ -407,22 +440,26 @@ export class RoomManager {
       }
     }
 
-    if (this.queue.length > 0) {
-      const opponent = this.queue.shift()!;
+    const matchIdx = this.queue.findIndex((q) => q.queuedMatchFormat === matchFormat);
+    if (matchIdx !== -1) {
+      const opponent = this.queue.splice(matchIdx, 1)[0];
       opponent.inQueueSince = null;
       session.inQueueSince = null;
 
+      const remainingSameFormat = this.countQueuedByFormat(matchFormat);
       this.send(opponent.ws, {
         type: 'queue_status',
         inQueue: false,
-        queueSize: this.queue.length,
+        queueSize: remainingSameFormat,
         waitMs: 0,
+        matchFormat,
       });
       this.send(session.ws, {
         type: 'queue_status',
         inQueue: false,
-        queueSize: this.queue.length,
+        queueSize: remainingSameFormat,
         waitMs: 0,
+        matchFormat,
       });
 
       const roomCode = this.generateUniqueRoomCode();
@@ -431,6 +468,7 @@ export class RoomManager {
         slot: 0,
         nickname: opponent.nickname,
         fighterId: opponent.queuedFighterId,
+        teamFighterIds: [...opponent.queuedTeamFighterIds],
         scrollId: opponent.queuedScrollId,
         ready: false,
         rematchReady: false,
@@ -444,6 +482,7 @@ export class RoomManager {
         slot: 1,
         nickname: session.nickname,
         fighterId: session.queuedFighterId,
+        teamFighterIds: [...session.queuedTeamFighterIds],
         scrollId: session.queuedScrollId,
         ready: false,
         rematchReady: false,
@@ -459,6 +498,7 @@ export class RoomManager {
       const room: RoomRecord = {
         roomCode,
         phase: 'select',
+        matchFormat,
         matchId: 0,
         hostSlot: 0,
         inputDelay: recommendedDelay,
@@ -496,13 +536,22 @@ export class RoomManager {
       this.send(session.ws, {
         type: 'queue_status',
         inQueue: false,
-        queueSize: this.queue.length,
+        queueSize: this.countQueuedByFormat(session.queuedMatchFormat),
         waitMs: 0,
+        matchFormat: session.queuedMatchFormat,
       });
     }
     if (idx !== -1) {
       this.broadcastQueueSizes();
     }
+  }
+
+  private countQueuedByFormat(format: OnlineMatchFormat): number {
+    let count = 0;
+    for (const s of this.queue) {
+      if (s.queuedMatchFormat === format) count++;
+    }
+    return count;
   }
 
   private broadcastQueueSizes(): void {
@@ -511,15 +560,22 @@ export class RoomManager {
       this.send(s.ws, {
         type: 'queue_status',
         inQueue: true,
-        queueSize: this.queue.length,
+        queueSize: this.countQueuedByFormat(s.queuedMatchFormat),
         waitMs: s.inQueueSince ? now - s.inQueueSince : 0,
+        matchFormat: s.queuedMatchFormat,
       });
     }
   }
 
   private onUpdateLoadout(
     session: ClientSession,
-    msg: { fighterId: string; scrollId: string; inputDelay?: number }
+    msg: {
+      fighterId: string;
+      teamFighterIds?: string[];
+      scrollId: string;
+      inputDelay?: number;
+      matchFormat?: OnlineMatchFormat;
+    }
   ): void {
     const ctx = this.requireRoomMember(session);
     if (!ctx) return;
@@ -529,7 +585,35 @@ export class RoomManager {
       return;
     }
 
-    member.fighterId = this.cleanId(msg.fighterId, member.fighterId);
+    if (msg.matchFormat !== undefined && room.hostSlot === member.slot) {
+      const nextFormat = sanitizeMatchFormat(msg.matchFormat);
+      if (nextFormat !== room.matchFormat) {
+        room.matchFormat = nextFormat;
+        if (room.players[0]) room.players[0].ready = false;
+        if (room.players[1]) room.players[1].ready = false;
+      }
+    }
+
+    const nextPrimary = this.cleanId(msg.fighterId, member.fighterId);
+    if (Array.isArray(msg.teamFighterIds) && msg.teamFighterIds.length > 0) {
+      if (room.matchFormat === 'kof' && this.hasDuplicateTeamIds(msg.teamFighterIds)) {
+        this.sendError(session, 'DUPLICATE_TEAM_FIGHTER', 'KOF 模式单方阵容不可重复选择同一角色');
+        return;
+      }
+      member.teamFighterIds = this.cleanTeamIds(
+        msg.teamFighterIds,
+        nextPrimary,
+        member.teamFighterIds
+      );
+      member.fighterId = room.matchFormat === 'kof' ? member.teamFighterIds[0] : nextPrimary;
+    } else {
+      member.fighterId = nextPrimary;
+      member.teamFighterIds = this.cleanTeamIds(
+        [nextPrimary, ...member.teamFighterIds],
+        nextPrimary,
+        member.teamFighterIds
+      );
+    }
     member.scrollId = this.cleanId(msg.scrollId, member.scrollId);
     member.ready = false;
 
@@ -577,15 +661,23 @@ export class RoomManager {
 
     this.broadcastRoomState(room);
 
+    const p1TeamFighterIds =
+      room.matchFormat === 'kof' ? [...p0.teamFighterIds] : [p0.fighterId];
+    const p2TeamFighterIds =
+      room.matchFormat === 'kof' ? [...p1.teamFighterIds] : [p1.fighterId];
+
     const startMsg: ServerMessage = {
       type: 'match_start',
       roomCode: room.roomCode,
       matchId: room.matchId,
+      matchFormat: room.matchFormat,
       startAtServerTime,
       countdownMs,
       inputDelay: room.inputDelay,
-      p1FighterId: p0.fighterId,
-      p2FighterId: p1.fighterId,
+      p1FighterId: p1TeamFighterIds[0],
+      p2FighterId: p2TeamFighterIds[0],
+      p1TeamFighterIds,
+      p2TeamFighterIds,
       p1Scroll: p0.scrollId,
       p2Scroll: p1.scrollId,
     };
@@ -894,6 +986,7 @@ export class RoomManager {
         slot: m.slot,
         nickname: m.nickname,
         fighterId: m.fighterId,
+        teamFighterIds: [...m.teamFighterIds],
         scrollId: m.scrollId,
         ready: m.ready,
         rematchReady: m.rematchReady,
@@ -905,6 +998,7 @@ export class RoomManager {
     return {
       roomCode: room.roomCode,
       phase: room.phase,
+      matchFormat: room.matchFormat,
       matchId: room.matchId,
       hostSlot: room.hostSlot,
       inputDelay: room.inputDelay,
@@ -947,5 +1041,55 @@ export class RoomManager {
     if (typeof raw !== 'string') return fallback;
     const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
     return cleaned.length > 0 ? cleaned : fallback;
+  }
+
+  /**
+   * Sanitizes a 3-fighter KOF team lineup. Single-side duplicates are disallowed
+   * (all 3 slots on a player's team are guaranteed distinct); cross-side duplicates
+   * between P1 and P2 remain allowed.
+   */
+  private cleanTeamIds(
+    rawTeam: unknown,
+    primaryFallback: string,
+    existingTeam?: string[]
+  ): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (raw: unknown) => {
+      if (out.length >= KOF_TEAM_SIZE) return;
+      const cleaned = this.cleanId(raw, '');
+      if (cleaned && !seen.has(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    };
+
+    if (Array.isArray(rawTeam)) {
+      for (const item of rawTeam) {
+        pushUnique(item);
+      }
+    }
+    pushUnique(primaryFallback);
+    if (existingTeam) {
+      for (const item of existingTeam) {
+        pushUnique(item);
+      }
+    }
+    for (const fallback of DEFAULT_KOF_FALLBACK_FIGHTERS) {
+      pushUnique(fallback);
+    }
+    return out;
+  }
+
+  private hasDuplicateTeamIds(rawTeam: unknown[]): boolean {
+    const seen = new Set<string>();
+    const limit = Math.min(rawTeam.length, KOF_TEAM_SIZE);
+    for (let i = 0; i < limit; i++) {
+      const cleaned = this.cleanId(rawTeam[i], '');
+      if (!cleaned) continue;
+      if (seen.has(cleaned)) return true;
+      seen.add(cleaned);
+    }
+    return false;
   }
 }

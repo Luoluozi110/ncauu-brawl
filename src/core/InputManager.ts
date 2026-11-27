@@ -24,7 +24,14 @@ export interface InputSimulationSnapshot {
   bufferTimers: [Record<ActionButton, number>, Record<ActionButton, number>];
 }
 
-const BUFFER_FRAMES = 12; // ~200ms silky fighting game input buffer
+const BUTTON_BUFFER_FRAMES: Record<ActionButton, number> = {
+  attack: 6,      // ~100ms crisp tap buffer so players don't accidentally spill extra swings
+  skill1: 12,
+  skill2: 12,
+  ultimate: 12,
+  substitute: 12,
+  scroll: 12,
+};
 
 interface KeyMap {
   up: string[];
@@ -277,7 +284,7 @@ export class InputManager {
       if (aiOverride.press) {
         for (const b of aiOverride.press) {
           held[b] = true;
-          this.bufferTimers[slot][b] = BUFFER_FRAMES;
+          this.bufferTimers[slot][b] = BUTTON_BUFFER_FRAMES[b];
         }
       }
       return { dx: aiOverride.dx, dy: aiOverride.dy, held };
@@ -319,7 +326,7 @@ export class InputManager {
       const justPressed =
         kbPulsed || (isDown && !this.prevHeld[slot][b]) || this.virtualPulse[slot].has(b);
       if (justPressed) {
-        this.bufferTimers[slot][b] = BUFFER_FRAMES;
+        this.bufferTimers[slot][b] = BUTTON_BUFFER_FRAMES[b];
       }
       this.prevHeld[slot][b] = kbDown || this.virtualHeld[slot][b];
     }
@@ -419,7 +426,7 @@ export class InputManager {
 
       const justPressed = isPulsed || (isDown && !this.prevHeld[slot][b]);
       if (justPressed) {
-        this.bufferTimers[slot][b] = BUFFER_FRAMES;
+        this.bufferTimers[slot][b] = BUTTON_BUFFER_FRAMES[b];
       }
       this.prevHeld[slot][b] = isHeld;
     }

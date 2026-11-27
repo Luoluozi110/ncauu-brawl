@@ -68,14 +68,23 @@ export interface CombatEvents {
     directional: boolean;
     fromProtected: boolean;
   };
+  kof_bout_over: {
+    roundNumber: number;
+    winnerSlot: 0 | 1 | 'draw';
+    loserSlot: 0 | 1 | null;
+    byUltimate: boolean;
+    byTimeOver: boolean;
+  };
   ko: {
-    winnerSlot: 0 | 1;
-    loserSlot: 0 | 1;
+    winnerSlot: 0 | 1 | 'draw';
+    loserSlot: 0 | 1 | null;
     byUltimate: boolean;
     winnerName: string;
     finishTitle: string;
     finishQuote: string;
     finishImage: string;
+    isKofFinal?: boolean;
+    remainingTeamCount?: number;
   };
 }
 

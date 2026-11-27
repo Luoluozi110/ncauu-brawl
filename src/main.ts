@@ -92,8 +92,8 @@ async function bootstrap(): Promise<void> {
   const input = new InputManager();
   const sim = new BattleSimulation(input, {
     mode: 'pve',
-    p1FighterId: 'shawshank_citrus', // 小梅
-    p2FighterId: 'tarot_mystic',     // 冷锋
+    p1FighterId: 'auto_secretary',   // 书记
+    p2FighterId: 'sago_shutter',     // 西米露
     p1Scroll: 'earth_slam',
     p2Scroll: 'super_armor',
     aiDifficulty: 'normal',

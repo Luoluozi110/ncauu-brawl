@@ -33,6 +33,8 @@ export interface ActiveProjectile {
   singleHitPerCastGroup?: boolean;
   activeStartAge?: number;
   delayedVel?: Vec3;
+  wavePhase?: number;
+  waveAmp?: number;
   bouncesLeft?: number;
   colorPrimary: string;
   colorSecondary: string;
@@ -1025,6 +1027,456 @@ function buildProjectilesForSpec(
         },
       ];
     }
+
+    case 'poetic_chord_wave': {
+      // 耶耶 1技能：诗经重金属·音符浪潮 (3枚正弦波律动音符诗笺，大Y轴波浪穿行扫地+蹭豆!)
+      const waves = [
+        { dx: 0, phase: 0, c1: '#6366F1' },
+        { dx: 34, phase: 2.1, c1: '#F472B6' },
+        { dx: 68, phase: 4.2, c1: '#FACC15' },
+      ];
+      return waves.map((w) => {
+        const p = {
+          x: basePos.x + w.dx * facing,
+          y: basePos.y,
+          z: basePos.z + 18,
+        };
+        return {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'poetic_chord_wave',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 13.6 * facing, y: 0, z: 0 },
+          wavePhase: w.phase,
+          waveAmp: 4.8,
+          facing,
+          age: 0,
+          maxAge: 52,
+          halfW: 48,
+          halfY: 56,
+          height: 112,
+          damage: 36,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 5.4,
+          launchVz: 8.4,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 18,
+          lastHitFrame: -99,
+          colorPrimary: w.c1,
+          colorSecondary: '#FFFFFF',
+        };
+      });
+    }
+
+    case 'livehouse_encore': {
+      // 耶耶 2技能：一辈子组乐队·Cos闪耀换装冲 (Livehouse音箱三段重低音震荡波 + 应援荧光棒扫地!)
+      const p = { x: origin.x + 38 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'livehouse_encore',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 0.6 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 30,
+          halfW: 155,
+          halfY: 92,
+          height: 175,
+          damage: 30,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 4.4,
+          launchVz: 8.8,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 9,
+          maxHits: 3,
+          lastHitFrame: -99,
+          colorPrimary: '#6366F1',
+          colorSecondary: '#F472B6',
+        },
+      ];
+    }
+
+    case 'literary_live_finale': {
+      // 耶耶 奥义：汉语言终极安可·破阵子Live! (全屏聚光灯五线谱 + 风雅颂诗词音符狂潮!)
+      const p = { x: origin.x + 285 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'literary_live_finale',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 1.4 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 58,
+          halfW: 355,
+          halfY: 134,
+          height: 240,
+          damage: 46,
+          hitstunFrames: 38,
+          hitstopFrames: 2,
+          pushVx: 1.6,
+          launchVz: 8.8,
+          canHitGrounded: true,
+          grantsChakraDot: false,
+          ignoreProtectionScaling: true,
+          piercing: true,
+          rehitInterval: 9,
+          lastHitFrame: -99,
+          colorPrimary: '#6366F1',
+          colorSecondary: '#F472B6',
+        },
+      ];
+    }
+
+    case 'berry_knuckle_blast': {
+      // 草莓袜子 1技能：铁拳崩山·气功爆裂冲 (霸体突进轰出炽红巨型冲击铁拳波，强击倒+扫地!)
+      const p = { x: basePos.x + 28 * facing, y: basePos.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'berry_knuckle_blast',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 16.5 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 28,
+          halfW: 72,
+          halfY: 62,
+          height: 132,
+          damage: 58,
+          hitstunFrames: 30,
+          hitstopFrames: 5,
+          pushVx: 8.8,
+          launchVz: 7.4,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 99,
+          lastHitFrame: -99,
+          colorPrimary: '#E11D48',
+          colorSecondary: '#FBBF24',
+        },
+      ];
+    }
+
+    case 'berry_tornado_kick': {
+      // 草莓袜子 2技能：草莓袜旋风·连环升龙踢 (无敌升龙旋风腿四段连击 + 大Y轴浮空扫地!)
+      const p = { x: origin.x + 42 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'berry_tornado_kick',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 3.4 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 28,
+          halfW: 152,
+          halfY: 92,
+          height: 185,
+          damage: 28,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 3.8,
+          launchVz: 9.8,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 6,
+          maxHits: 4,
+          lastHitFrame: -99,
+          colorPrimary: '#E11D48',
+          colorSecondary: '#FBBF24',
+        },
+      ];
+    }
+
+    case 'berry_brawler_rush': {
+      // 草莓袜子 奥义：武神终极奥义·百裂草莓无双乱舞! (百裂拳脚狂轰 + 天降流星崩山终结一击!)
+      const p = { x: origin.x + 255 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'berry_brawler_rush',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 1.0 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 62,
+          halfW: 345,
+          halfY: 134,
+          height: 245,
+          damage: 48,
+          hitstunFrames: 40,
+          hitstopFrames: 3,
+          pushVx: 2.2,
+          launchVz: 8.6,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: false,
+          ignoreProtectionScaling: true,
+          piercing: true,
+          rehitInterval: 8,
+          lastHitFrame: -99,
+          colorPrimary: '#E11D48',
+          colorSecondary: '#FBBF24',
+        },
+      ];
+    }
+
+    case 'sago_pearl_burst': {
+      // 西米露 1技能：爆珠西米露·椰奶散射波 (4枚晶莹西米爆珠与金芒块呈扇形大Y轴迸射，自带扫地!)
+      const fan: Array<{ dy: number; vy: number; c1: string; c2: string }> = [
+        { dy: -36, vy: -1.85, c1: '#F59E0B', c2: '#FFFBEB' },
+        { dy: -12, vy: -0.58, c1: '#FFFBEB', c2: '#38BDF8' },
+        { dy: 12, vy: 0.58, c1: '#F59E0B', c2: '#FFFBEB' },
+        { dy: 36, vy: 1.85, c1: '#FFFBEB', c2: '#F59E0B' },
+      ];
+      return fan.map((s) => {
+        const p = {
+          x: basePos.x + 18 * facing,
+          y: basePos.y + s.dy,
+          z: basePos.z + 18,
+        };
+        return {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'sago_pearl_burst',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 14.5 * facing, y: s.vy, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 42,
+          halfW: 42,
+          halfY: 46,
+          height: 108,
+          damage: 34,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 5.2,
+          launchVz: 7.4,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: false,
+          rehitInterval: 18,
+          lastHitFrame: -99,
+          colorPrimary: s.c1,
+          colorSecondary: s.c2,
+        };
+      });
+    }
+
+    case 'shutter_flash_freeze': {
+      // 西米露 2技能：白机身连拍·全幅闪光定格 (取景框闪光二连拍，超长硬直定格+大Y轴扫地!)
+      const p = { x: origin.x + 205 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'shutter_flash_freeze',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 0.5 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 22,
+          halfW: 210,
+          halfY: 96,
+          height: 185,
+          damage: 34,
+          hitstunFrames: 38,
+          hitstopFrames: 4,
+          pushVx: 2.2,
+          launchVz: 5.5,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 9,
+          maxHits: 2,
+          lastHitFrame: -99,
+          colorPrimary: '#38BDF8',
+          colorSecondary: '#F59E0B',
+        },
+      ];
+    }
+
+    case 'mango_sago_tsunami': {
+      // 西米露 奥义：终极出片·杨枝甘露巨浪连拍! (漫天杨枝甘露金芒西米海啸 + 拍立得相框高频闪光连拍!)
+      const p = { x: origin.x + 280 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'mango_sago_tsunami',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 1.2 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 60,
+          halfW: 355,
+          halfY: 136,
+          height: 245,
+          damage: 46,
+          hitstunFrames: 40,
+          hitstopFrames: 2,
+          pushVx: 1.8,
+          launchVz: 8.8,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: false,
+          ignoreProtectionScaling: true,
+          piercing: true,
+          rehitInterval: 8,
+          lastHitFrame: -99,
+          colorPrimary: '#F59E0B',
+          colorSecondary: '#38BDF8',
+        },
+      ];
+    }
+
+    case 'turbo_tire_launch': {
+      // 书记 1技能：齐鲁涡轮增压·双缸活塞炮 (2枚狂啸炽焰性能轮胎沿赛道极速呼啸碾压，自带扫地击倒!)
+      const tires: Array<{ dx: number; dy: number; vx: number }> = [
+        { dx: 24, dy: -22, vx: 15.8 },
+        { dx: -14, dy: 22, vx: 14.2 },
+      ];
+      return tires.map((tr) => {
+        const p = {
+          x: basePos.x + tr.dx * facing,
+          y: basePos.y + tr.dy,
+          z: 0,
+        };
+        return {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'turbo_tire_launch',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: tr.vx * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 38,
+          halfW: 52,
+          halfY: 50,
+          height: 112,
+          damage: 38,
+          hitstunFrames: 26,
+          hitstopFrames: 4,
+          pushVx: 6.4,
+          launchVz: 7.2,
+          knockdown: 'soft',
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: false,
+          rehitInterval: 18,
+          lastHitFrame: -99,
+          colorPrimary: '#0EA5E9',
+          colorSecondary: '#EF4444',
+        };
+      });
+    }
+
+    case 'korean_drift_surge': {
+      // 书记 2技能：韩企性能N系·极速甩尾冲 (霸体冲锋卷起蓝红漂移胎烟旋风，三段回火放炮扫地浮空!)
+      const p = { x: origin.x + 48 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'korean_drift_surge',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 4.0 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 28,
+          halfW: 162,
+          halfY: 90,
+          height: 175,
+          damage: 32,
+          hitstunFrames: 26,
+          hitstopFrames: 3,
+          pushVx: 4.5,
+          launchVz: 9.2,
+          canHitGrounded: true,
+          grantsChakraDot: true,
+          piercing: true,
+          rehitInterval: 7,
+          maxHits: 3,
+          lastHitFrame: -99,
+          colorPrimary: '#0EA5E9',
+          colorSecondary: '#EF4444',
+        },
+      ];
+    }
+
+    case 'secretary_n_supercar': {
+      // 书记 奥义：书记终极试驾·齐鲁泰山超跑零百轰鸣! (性能蓝韩企N系钢炮全场漂移碾压 + 红线转速表 + 回火爆燃!)
+      const p = { x: origin.x + 265 * facing, y: origin.y, z: 0 };
+      return [
+        {
+          id: nextProjId++,
+          ownerSlot,
+          castGroupId,
+          kind: 'secretary_n_supercar',
+          pos: { ...p },
+          prevPos: { ...p },
+          vel: { x: 1.6 * facing, y: 0, z: 0 },
+          facing,
+          age: 0,
+          maxAge: 62,
+          halfW: 355,
+          halfY: 136,
+          height: 240,
+          damage: 48,
+          hitstunFrames: 40,
+          hitstopFrames: 3,
+          pushVx: 2.2,
+          launchVz: 8.8,
+          knockdown: 'hard',
+          canHitGrounded: true,
+          grantsChakraDot: false,
+          ignoreProtectionScaling: true,
+          piercing: true,
+          rehitInterval: 8,
+          lastHitFrame: -99,
+          colorPrimary: '#0EA5E9',
+          colorSecondary: '#EF4444',
+        },
+      ];
+    }
   }
 }
 
@@ -1057,6 +1509,9 @@ export function tickProjectile(p: ActiveProjectile): boolean {
   if (p.kind === 'silver_saucer') {
     // Boomerang deceleration -> crisp reversal right back to caster!
     p.vel.x -= 0.84 * p.facing;
+  } else if (p.kind === 'poetic_chord_wave' && p.waveAmp !== undefined && p.wavePhase !== undefined) {
+    // Rhythmic sine-wave Y-axis guitar soundwave weaving!
+    p.vel.y = Math.cos(p.age * 0.28 + p.wavePhase) * p.waveAmp;
   }
 
   if (p.kind === 'bouncing_balloon' || p.kind === 'navel_orange_volley') {

@@ -24,7 +24,6 @@ export type ActionSlotType =
   | 'attack2'
   | 'attack3'
   | 'attack4'
-  | 'attack5'
   | 'skill1'
   | 'skill2'
   | 'scroll'
@@ -83,7 +82,19 @@ export interface ProjectileSpawnSpec {
     | 'tarot_judgment'
     | 'navel_orange_volley'
     | 'white_night_sun'
-    | 'shawshank_redemption';
+    | 'shawshank_redemption'
+    | 'poetic_chord_wave'
+    | 'livehouse_encore'
+    | 'literary_live_finale'
+    | 'berry_knuckle_blast'
+    | 'berry_tornado_kick'
+    | 'berry_brawler_rush'
+    | 'sago_pearl_burst'
+    | 'shutter_flash_freeze'
+    | 'mango_sago_tsunami'
+    | 'turbo_tire_launch'
+    | 'korean_drift_surge'
+    | 'secretary_n_supercar';
   offsetX: number;
   offsetZ: number;
 }
@@ -99,6 +110,7 @@ export interface ActionFrameData {
   superArmorEndFrame?: number;    // Golden body frames
   invulnEndFrame?: number;        // Complete invulnerability frames
   cancelWindowStart?: number;     // Earliest frame to cancel into next A-string or Skill/Ult
+  recoveryCooldownFrames?: number; // Cooldown before restarting 1A after this normal ends/cancels
   nextComboAction?: ActionSlotType;
   moveVel?: {
     startFrame: number;
@@ -116,6 +128,10 @@ export interface ActionFrameData {
     | 'slash_teal'
     | 'slash_violet'
     | 'slash_orange'
+    | 'slash_indigo'
+    | 'slash_berry'
+    | 'slash_mango'
+    | 'slash_turbo'
     | 'spark_gold'
     | 'balloon_slam'
     | 'chakra_burst';
